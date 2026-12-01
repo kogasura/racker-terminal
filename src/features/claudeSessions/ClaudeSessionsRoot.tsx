@@ -28,6 +28,7 @@ import {
   relaunchedSessionCandidates,
   relaunchedSessionTabs,
   claudeTranscriptExists,
+  pendingForkChecks,
   type ClaudeSession,
   type RelaunchTab,
 } from '../../lib/claudeSessions';
@@ -107,6 +108,33 @@ export async function resolveRelaunchedTabs(
 }
 
 /**
+ * フォーク待ちのタブで、フォーク先の会話ログが作られていればフォーク待ちを解く。
+ *
+ * フォーク先のログは最初のメッセージを送るまで作られないことがあるので、
+ * 作られたと確かめるまでは起動のたびにフォークし直させている (Tab.claudeForkFrom)。
+ * 確かめたあとは普通の resume に戻す。フォーク待ちのタブが無い tick では何もしない。
+ *
+ * テストのため export している。
+ */
+export async function confirmForkedTabs(
+  matches: ReadonlyMap<string, ClaudeSession>,
+  covered: ReadonlySet<string>,
+  knownTranscripts: Set<string>,
+  isCancelled: () => boolean,
+): Promise<void> {
+  const checks = pendingForkChecks(Object.values(useAppStore.getState().tabs), matches, covered);
+  for (const c of checks) {
+    const exists =
+      knownTranscripts.has(c.sessionId) ||
+      (await claudeTranscriptExists(c.sessionId, c.cwd, c.distro)) === true;
+    if (isCancelled()) return;
+    if (!exists) continue;
+    knownTranscripts.add(c.sessionId);
+    useAppStore.getState().confirmClaudeFork(c.tabId, c.sessionId);
+  }
+}
+
+/**
  * 巡回 1 回ぶんの「照合 → 乗り換え判定 → store へ反映」。
  *
  * ClaudeSessionsRoot の巡回から呼ぶ本体で、テストも同じ関数を通す
@@ -158,6 +186,9 @@ export async function reflectSessions(
   if (isCancelled()) return null;
   // 待っているあいだに store が動いていても、反映は set の中で最新の tabs に対して行われる
   useAppStore.getState().applyClaudeSessions(matches, { adoptable, covered, relaunched });
+  // 反映のあとに見る (いま採用した場所の記録を使えるように)
+  await confirmForkedTabs(matches, covered, knownTranscripts, isCancelled);
+  if (isCancelled()) return null;
   return { matches, covered, activeTabId: after.activeTabId };
 }
 

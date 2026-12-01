@@ -195,6 +195,31 @@ describe('コンポーネントのレンダリング', () => {
     expect(container.textContent).toContain('#42');
   });
 
+  it('TabItem: 会話の記録があるタブだけ、右クリックからフォークしたタブを開ける', async () => {
+    const plain = render(<TabItem tabId="t1" isActive />);
+    fireEvent.contextMenu(plain.container.querySelector('.tab-item')!);
+    expect(document.body.textContent).not.toContain('会話をフォークして新しいタブで開く');
+    cleanup();
+
+    useAppStore.setState((s) => ({
+      tabs: { ...s.tabs, t1: { ...s.tabs.t1, claudeSessionId: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab' } },
+    }));
+    const { container } = render(<TabItem tabId="t1" isActive />);
+    fireEvent.contextMenu(container.querySelector('.tab-item')!);
+    const item = [...document.body.querySelectorAll('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes('会話をフォークして新しいタブで開く'),
+    );
+    expect(item, 'フォークの項目がメニューに無い').toBeTruthy();
+
+    act(() => fireEvent.click(item!));
+    await vi.waitFor(() => expect(useAppStore.getState().groups[0].tabIds).toHaveLength(2));
+    const forkId = useAppStore.getState().groups[0].tabIds[1];
+    expect(useAppStore.getState().tabs[forkId]).toMatchObject({
+      userTitle: 'タブ1 (fork)',
+      claudeForkFrom: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab',
+    });
+  });
+
   it('TabItem は PR が無ければバッジを出さない', () => {
     const { container } = render(<TabItem tabId="t1" isActive />);
     expect(container.querySelector('.tab-item__pr')).toBeNull();

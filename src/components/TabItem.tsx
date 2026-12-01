@@ -226,6 +226,16 @@ function TabItemView({
             複製
           </ContextMenu.Item>
 
+          {/* フォーク元にする会話が分かるタブにだけ出す（claude を使わないタブには無い） */}
+          {vm.canForkClaude && (
+            <ContextMenu.Item
+              className="context-menu__item"
+              onSelect={() => emit({ type: 'tabs/claude-fork-requested', tabId })}
+            >
+              会話をフォークして新しいタブで開く
+            </ContextMenu.Item>
+          )}
+
           <MoveToGroupSubmenu tabId={tabId} currentGroupId={vm.groupId} />
 
           {/*

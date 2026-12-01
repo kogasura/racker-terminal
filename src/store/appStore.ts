@@ -363,14 +363,15 @@ function hasSameClaudeRecord(tab: Tab, patch: ClaudeRecordPatch | undefined): bo
 function hasSameClaudeSession(
   tab: Tab,
   session: ClaudeSessionInfo,
-  nextAgentState: AgentState | undefined,
+  next: { agentState: AgentState | undefined; liveSessionId: string | undefined },
   patch: ClaudeRecordPatch | undefined,
 ): boolean {
   return (
-    tab.agentState === nextAgentState &&
+    tab.agentState === next.agentState &&
     tab.agentStateFromSession === true &&
     tab.waitingFor === session.waitingFor &&
     tab.claudeStatus === session.status &&
+    tab.claudeLiveSessionId === next.liveSessionId &&
     hasSameClaudeRecord(tab, patch)
   );
 }
@@ -395,7 +396,8 @@ function tabWithClaudeSessionGone(tab: Tab): Tab {
     tab.agentStateFromSession === false &&
     tab.waitingFor === undefined &&
     tab.claudeStatus === undefined &&
-    tab.claudeSessionLive === false
+    tab.claudeSessionLive === false &&
+    tab.claudeLiveSessionId === undefined
   ) {
     return tab;
   }
@@ -404,6 +406,7 @@ function tabWithClaudeSessionGone(tab: Tab): Tab {
     agentStateFromSession: false,
     waitingFor: undefined,
     claudeStatus: undefined,
+    claudeLiveSessionId: undefined,
     // 「前回終了時に claude が動いていたか」= 自動 resume してよいかの意思表示。
     // ユーザーが自分で /exit したタブはここで false に落ちる。
     claudeSessionLive: false,
@@ -434,8 +437,14 @@ function tabWithClaudeSession(
   const patch = canAdopt
     ? adoptedClaudeFields(tab, session, opts)
     : staleRecordFields(tab, session);
+  // フォーク元に使う「いま動いている会話」。復元の根拠と同じく、採用してよいと
+  // 判断できたときだけ持つ (同じフォルダの別タブの会話からフォークしないため)
+  const next = {
+    agentState: nextAgentState,
+    liveSessionId: canAdopt ? session.sessionId : undefined,
+  };
 
-  if (hasSameClaudeSession(tab, session, nextAgentState, patch)) return tab;
+  if (hasSameClaudeSession(tab, session, next, patch)) return tab;
 
   return {
     ...tab,
@@ -443,6 +452,7 @@ function tabWithClaudeSession(
     agentStateFromSession: true,
     waitingFor: session.waitingFor,
     claudeStatus: session.status,
+    claudeLiveSessionId: next.liveSessionId,
     ...patch,
   };
 }
@@ -454,6 +464,9 @@ const CLAUDE_SESSION_FIELDS = [
   'claudeSessionDistro',
   'claudeSessionLive',
   'claudeSeenAt',
+  'claudeLiveSessionId',
+  // フォーク待ちのまま記録を消したら、次の起動でフォークし直さない
+  'claudeForkFrom',
   'agentStateFromSession',
   'claudeStatus',
   'waitingFor',
@@ -478,6 +491,56 @@ function tabWithoutClaudeSession(tab: Tab): Tab {
   return cleared;
 }
 
+/**
+ * 表示タイトル (getTabDisplayTitle 相当)。複製・フォークの名前の元にする。
+ * 空文字列の userTitle は未設定と同様に扱い oscTitle にフォールバックする。
+ */
+function displayTitleOf(src: Tab): string {
+  return src.userTitle && src.userTitle.length > 0 ? src.userTitle : (src.oscTitle ?? 'Terminal');
+}
+
+/** 元のタブと同じ場所・同じシェルで開くための設定 (複製・フォーク共通)。 */
+function spawnConfigOf(src: Tab, newTabId: string): Tab {
+  return {
+    id: newTabId,
+    groupId: src.groupId,
+    shell: src.shell,
+    cwd: src.cwd,
+    // F-M3: src.args / src.env を shallow clone して参照を独立させる
+    args: src.args ? [...src.args] : undefined,
+    env: src.env ? { ...src.env } : undefined,
+    themeId: src.themeId,
+    status: 'spawning',
+  };
+}
+
+/**
+ * src の直後に newTab を挟み、newTab を選択した状態の差分を返す。
+ * 元のタブが選択中グループ以外にあっても、サイドバーの選択と横タブバーの表示対象を
+ * 新しいタブへ揃える (createTab と同じ規約)。
+ */
+function stateWithTabBeside(
+  state: Pick<AppState, 'groups' | 'tabs' | 'lastActiveTabByGroup'>,
+  src: Tab,
+  newTab: Tab,
+): Pick<AppState, 'groups' | 'tabs' | 'activeTabId'> & Partial<AppState> {
+  const groups = state.groups.map((g) => {
+    if (g.id !== src.groupId) return g;
+    const idx = g.tabIds.indexOf(src.id);
+    const tabIds = [...g.tabIds];
+    if (idx === -1) tabIds.push(newTab.id);
+    else tabIds.splice(idx + 1, 0, newTab.id);
+    return { ...g, tabIds };
+  });
+  const tabs = { ...state.tabs, [newTab.id]: newTab };
+  return {
+    groups,
+    tabs,
+    activeTabId: newTab.id,
+    ...syncGroupSelection(tabs, state.lastActiveTabByGroup, newTab.id),
+  };
+}
+
 /** 復元したタブへ ClosedTab の claude 復帰情報を載せた tabs を返す。 */
 function tabsWithRestoredClaudeSession(
   tabs: Record<string, Tab>,
@@ -494,6 +557,7 @@ function tabsWithRestoredClaudeSession(
       claudeSessionDistro: closed.claudeSessionDistro,
       claudeSessionLive: closed.claudeSessionLive,
       claudeSeenAt: closed.claudeSeenAt,
+      claudeForkFrom: closed.claudeForkFrom,
     },
   };
 }
@@ -865,6 +929,22 @@ interface AppActions {
    * - 返り値: 新タブの ID。元タブが見つからなければ null
    */
   duplicateTab: (tabId: string) => string | null;
+
+  /**
+   * タブで動いている claude の会話をフォークし、元のタブの直後の新しいタブで開く。
+   *
+   * 新しいタブは元と同じ場所・シェルで、Claude タブとして `fromSessionId` から
+   * フォークする (Tab.claudeForkFrom)。フォーク先の ID は起動時に発番する。
+   * 元のタブが無ければ null。
+   */
+  forkClaudeTab: (tabId: string, fromSessionId: string) => string | null;
+
+  /**
+   * フォーク先の会話ログが作られたと確かめられたタブの、フォーク待ちを解く。
+   * 以後の起動は claudeSessionId を普通に resume する。
+   * `sessionId` がタブの claudeSessionId と違えば何もしない。
+   */
+  confirmClaudeFork: (tabId: string, sessionId: string) => void;
 
   /**
    * グループを削除する。
@@ -1320,6 +1400,7 @@ export const useAppStore = create<Store>()(
         claudeSessionDistro: removedTab.claudeSessionDistro,
         claudeSessionLive: removedTab.claudeSessionLive,
         claudeSeenAt: removedTab.claudeSeenAt,
+        claudeForkFrom: removedTab.claudeForkFrom,
         bypassPermissions: removedTab.bypassPermissions,
         themeId: removedTab.themeId,
       };
@@ -1415,59 +1496,55 @@ export const useAppStore = create<Store>()(
     set((state) => {
       const src = state.tabs[tabId];
       if (!src) return {};
-
-      // getTabDisplayTitle 相当のロジックで表示タイトルを取得して "(copy)" を付加する
-      // 空文字列の userTitle は未設定と同様に扱い oscTitle にフォールバックする
-      const displayTitle =
-        src.userTitle && src.userTitle.length > 0
-          ? src.userTitle
-          : (src.oscTitle ?? 'Terminal');
-      const newTab: Tab = {
-        id: newTabId,
-        groupId: src.groupId,
-        userTitle: `${displayTitle} (copy)`,
-        shell: src.shell,
-        cwd: src.cwd,
-        // F-M3: src.args / src.env を shallow clone して参照を独立させる
-        args: src.args ? [...src.args] : undefined,
-        env: src.env ? { ...src.env } : undefined,
+      inserted = true;
+      return stateWithTabBeside(state, src, {
+        ...spawnConfigOf(src, newTabId),
+        userTitle: `${displayTitleOf(src)} (copy)`,
         // 複製は Claude タブ属性を引き継ぐが、claudeSessionId と復帰情報
         // (claudeSessionCwd / Distro / Live / SeenAt) は引き継がない。
         // 複製先は新しい claude セッションとして --session-id で起動させるべきで、
         // 記録を写すと 2 枚のタブが同じ会話を resume してしまう
         launchClaude: src.launchClaude,
         bypassPermissions: src.bypassPermissions,
-        themeId: src.themeId,
-        status: 'spawning',
-      };
-
-      // 元タブの直後に挿入
-      const updatedGroups = state.groups.map((g) => {
-        if (g.id !== src.groupId) return g;
-        const idx = g.tabIds.indexOf(tabId);
-        const newTabIds = [...g.tabIds];
-        if (idx === -1) {
-          newTabIds.push(newTabId);
-        } else {
-          newTabIds.splice(idx + 1, 0, newTabId);
-        }
-        return { ...g, tabIds: newTabIds };
       });
-
-      inserted = true;
-      const newTabs = { ...state.tabs, [newTabId]: newTab };
-      return {
-        groups: updatedGroups,
-        tabs: newTabs,
-        activeTabId: newTabId,
-        // 複製元が選択中グループ以外にあった場合でも、サイドバーの選択と
-        // 横タブバーの表示対象を複製先へ揃える (createTab と同じ規約)
-        ...syncGroupSelection(newTabs, state.lastActiveTabByGroup, newTabId),
-      };
     });
 
     return inserted ? newTabId : null;
   },
+
+  forkClaudeTab: (tabId, fromSessionId) => {
+    if (!get().tabs[tabId]) return null;
+    const newTabId = newId();
+    let inserted = false;
+
+    set((state) => {
+      const src = state.tabs[tabId];
+      if (!src) return {};
+      inserted = true;
+      return stateWithTabBeside(state, src, {
+        ...spawnConfigOf(src, newTabId),
+        userTitle: `${displayTitleOf(src)} (fork)`,
+        // 自分で claude を打ったタブからでも、フォーク先は必ず claude で開く
+        launchClaude: true,
+        claudeForkFrom: fromSessionId,
+        // 権限バイパスは Claude タブの設定だけを引き継ぐ。手動で打った claude に
+        // バイパスが付いていたかはセッションに残らないので、推測で緩めない
+        // (claudeLaunch.planClaudeLaunch の手動タブの resume と同じ方針)
+        bypassPermissions: src.launchClaude === true ? src.bypassPermissions : undefined,
+      });
+    });
+
+    return inserted ? newTabId : null;
+  },
+
+  confirmClaudeFork: (tabId, sessionId) =>
+    set((state) => {
+      const tab = state.tabs[tabId];
+      if (!tab || tab.claudeForkFrom === undefined) return {};
+      // 確かめたのが別の会話なら触らない (確認の最中に記録が変わった)
+      if (tab.claudeSessionId !== sessionId) return {};
+      return { tabs: { ...state.tabs, [tabId]: { ...tab, claudeForkFrom: undefined } } };
+    }),
 
   removeGroup: (groupId) => {
     set((state) => {
@@ -1755,6 +1832,7 @@ export const useAppStore = create<Store>()(
               claudeSessionDistro: tab.claudeSessionDistro, // 同上 (WSL distro)
               claudeSessionLive: tab.claudeSessionLive,     // 終了時に claude が動いていたか
               claudeSeenAt: tab.claudeSeenAt,               // 記録そのものの鮮度
+              claudeForkFrom: tab.claudeForkFrom,           // フォーク待ち (確かめるまでフォークし直す)
               bypassPermissions: tab.bypassPermissions, // 権限バイパス設定 (復元対象)
               themeId: tab.themeId, // ターミナル配色の上書き (復元対象)
               // status / ptyId / oscTitle / agentState は OFF (ランタイム状態)

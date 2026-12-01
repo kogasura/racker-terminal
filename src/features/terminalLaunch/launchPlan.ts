@@ -11,7 +11,7 @@
  */
 
 import { isWslShell } from '../../lib/profileTemplates';
-import { planClaudeLaunch } from '../../lib/claudeLaunch';
+import { planClaudeLaunch, type ClaudeLaunchPlan } from '../../lib/claudeLaunch';
 import { useAppStore } from '../../store/appStore';
 import type { Tab } from '../../types';
 
@@ -44,6 +44,9 @@ export function sanitizeSessionName(raw: string | null | undefined): string | nu
  * claude 起動コマンド文字列を組み立てる純関数。
  * - resume 指定 → `claude --resume <id>`
  * - 新規指定   → `claude --session-id <id> -n <name>`
+ * - fork 指定  → `claude --resume <from> --fork-session --session-id <id>`
+ *   （フォーク先の ID を racker が決めて渡す。`--session-id` を `--resume` と併用するには
+ *   `--fork-session` が必須で、3 つそろえれば受け付けることを CLI で確認済み）
  * - bypass=true → 末尾に `--dangerously-skip-permissions` を付与（権限バイパス）。
  * 引数 (uuid / sanitizeSessionName 済み name) は injection 安全な前提。テスト用に export する。
  *
@@ -52,10 +55,13 @@ export function sanitizeSessionName(raw: string | null | undefined): string | nu
  * 確かめて外れ値を捨てているから。ID の入手経路を増やすときは同じ関門を通すこと。
  */
 export function buildClaudeCommand(
-  mode: { resume: string } | { sessionId: string; name: string },
+  mode: { resume: string } | { sessionId: string; name: string } | { fork: string; sessionId: string },
   opts?: { bypass?: boolean },
 ): string {
   const skip = opts?.bypass ? ' --dangerously-skip-permissions' : '';
+  if ('fork' in mode) {
+    return `claude --resume ${mode.fork} --fork-session --session-id ${mode.sessionId}${skip}`;
+  }
   return 'resume' in mode
     ? `claude --resume ${mode.resume}${skip}`
     : `claude --session-id ${mode.sessionId} -n ${mode.name}${skip}`;
@@ -108,6 +114,32 @@ function issueNewClaudeSession(tabId: string, tab: Tab): { sessionId: string; na
 }
 
 /**
+ * plan を起動コマンドにする。発番が要るのは new と、ID を持たない fork だけ。
+ *
+ * bypass の有無は plan が決める（launchClaude タブは tab.bypassPermissions を引き継ぎ、
+ * 手動タブの復元では常に false。claudeLaunch.planClaudeLaunch の判定表を参照）。
+ */
+function claudeCommandFor(
+  tabId: string,
+  tab: Tab,
+  plan: Exclude<ClaudeLaunchPlan, { kind: 'none' }>,
+): string {
+  switch (plan.kind) {
+    case 'resume':
+      return buildClaudeCommand({ resume: plan.sessionId }, { bypass: plan.bypass });
+    case 'fork': {
+      // 2 回目以降 (フォーク先のログが確かめられる前に再起動した) は同じ ID でフォークし直す
+      const sessionId = plan.sessionId ?? issueNewClaudeSession(tabId, tab).sessionId;
+      return buildClaudeCommand({ fork: plan.fromSessionId, sessionId }, { bypass: plan.bypass });
+    }
+    case 'new':
+      return buildClaudeCommand(issueNewClaudeSession(tabId, tab), {
+        bypass: tab.bypassPermissions,
+      });
+  }
+}
+
+/**
  * タブの Claude 起動方法を算出する。
  *
  * 戻り値:
@@ -138,12 +170,7 @@ export function computeClaudeLaunch(
   const plan = planClaudeLaunch(tab, { now: Date.now() });
   if (plan.kind === 'none') return noLaunch;
 
-  // bypass の有無は plan が決める（launchClaude タブは tab.bypassPermissions を引き継ぎ、
-  // 手動タブの復元では常に false。claudeLaunch.planClaudeLaunch の判定表を参照）。
-  const claudeCmd =
-    plan.kind === 'resume'
-      ? buildClaudeCommand({ resume: plan.sessionId }, { bypass: plan.bypass })
-      : buildClaudeCommand(issueNewClaudeSession(tabId, tab), { bypass: tab.bypassPermissions });
+  const claudeCmd = claudeCommandFor(tabId, tab, plan);
 
   // WSL は「直接 exec 方式」(タイプ送信しない)。それ以外 (Windows ネイティブ nu/pwsh 等) は
   // 従来通りシェルへタイプ送信する (起動が即時で確実に届くため)。

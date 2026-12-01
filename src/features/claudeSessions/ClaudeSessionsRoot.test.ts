@@ -7,7 +7,8 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke } from '@tauri-apps/api/core';
 import { reflectSessions } from './ClaudeSessionsRoot';
 import type { ClaudeSession } from '../../lib/claudeSessions';
-import { planClaudeLaunch } from '../../lib/claudeLaunch';
+import { claudeForkSourceId, planClaudeLaunch } from '../../lib/claudeLaunch';
+import { computeClaudeLaunch } from '../terminalLaunch/launchPlan';
 import { useAppStore } from '../../store/appStore';
 
 const RECORDED = 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab';
@@ -194,5 +195,120 @@ describe('reflectSessions — --resume が失敗して打ち直した Claude タ
 
     expect(result).toBeNull();
     expect(useAppStore.getState().tabs[tabId]).toBe(before);
+  });
+});
+
+// --- 会話をフォークして新しいタブで開く ---
+
+/** 会話ログがあることになっている ID だけ true を返す。 */
+function transcriptsExist(ids: readonly string[]): void {
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd !== 'claude_transcript_exists') throw new Error(`unexpected invoke: ${cmd}`);
+    return ids.includes((args as { sessionId: string }).sessionId);
+  });
+}
+
+/** 元のタブの中で /clear して、記録 (RECORDED) とは別の会話 (MANUAL) が動いている状態。 */
+function sourceTabWithClearedConversation() {
+  const g = useAppStore.getState().createGroup('G');
+  const sourceId = useAppStore.getState().createTab(g, {
+    userTitle: 'racker',
+    launchClaude: true,
+    claudeSessionId: RECORDED,
+    bypassPermissions: true,
+    cwd: CWD,
+    shell: 'nu',
+  });
+  useAppStore.getState().setTabStatus(sourceId, 'live', 'pty-1');
+  vi.setSystemTime(RELAUNCHED_AT + 1_000);
+  const live: ClaudeSession = {
+    sessionId: MANUAL,
+    cwd: CWD,
+    status: 'idle',
+    startedAt: RELAUNCHED_AT,
+    updatedAt: RELAUNCHED_AT,
+  };
+  return { sourceId, live };
+}
+
+describe('会話のフォーク — 元のタブで動いている会話から分かれ、再起動しても続きが開く', () => {
+  it('画面に出ている会話からフォークし、ログができるまではフォークし直し、できたら resume に戻る', async () => {
+    const { sourceId, live } = sourceTabWithClearedConversation();
+    // 記録した会話も、いま動いている会話もログがある
+    transcriptsExist([RECORDED, MANUAL]);
+    await pollOnce([live]);
+
+    // 1. フォーク元は、記録 (RECORDED) ではなく画面に出ている会話 (MANUAL)
+    const source = useAppStore.getState().tabs[sourceId];
+    expect(source.claudeSessionId).toBe(RECORDED);
+    expect(claudeForkSourceId(source)).toBe(MANUAL);
+
+    // 2. 新しいタブは元の直後に開き、権限バイパスも引き継ぐ
+    const forkId = useAppStore.getState().forkClaudeTab(sourceId, MANUAL)!;
+    const group = useAppStore.getState().groups.find((g) => g.tabIds.includes(sourceId))!;
+    expect(group.tabIds).toEqual([sourceId, forkId]);
+    expect(useAppStore.getState().activeTabId).toBe(forkId);
+
+    // 3. 起動コマンドはフォーク。フォーク先の ID はここで発番して保存する
+    const first = computeClaudeLaunch(forkId, undefined);
+    const forked = useAppStore.getState().tabs[forkId].claudeSessionId!;
+    expect(first.bootstrap).toBe(
+      `claude --resume ${MANUAL} --fork-session --session-id ${forked} --dangerously-skip-permissions`,
+    );
+
+    // 4. 何も送らないうちに再起動しても、同じ ID でフォークし直す (存在しない会話を resume しない)
+    expect(computeClaudeLaunch(forkId, undefined).bootstrap).toBe(first.bootstrap);
+
+    // 5. フォーク先の claude が動き、まだログが無い巡回ではフォーク待ちのまま
+    useAppStore.getState().setTabStatus(forkId, 'live', 'pty-2');
+    const forkSession: ClaudeSession = { ...live, sessionId: forked, startedAt: Date.now() };
+    await pollOnce([live, forkSession]);
+    expect(useAppStore.getState().tabs[forkId].claudeForkFrom).toBe(MANUAL);
+
+    // 6. 最初のメッセージでログができたら、フォーク待ちを解いて普通に resume する
+    transcriptsExist([RECORDED, MANUAL, forked]);
+    await pollOnce([live, forkSession]);
+    const forkTab = useAppStore.getState().tabs[forkId];
+    expect(forkTab.claudeForkFrom).toBeUndefined();
+    expect(planClaudeLaunch(forkTab, { now: Date.now() })).toEqual({
+      kind: 'resume', sessionId: forked, bypass: true,
+    });
+    // 元のタブは自分の会話を持ったまま (フォークで巻き込まない)
+    expect(useAppStore.getState().tabs[sourceId].claudeLiveSessionId).toBe(MANUAL);
+  });
+
+  it('フォーク先の claude が止まったあとでも、記録した場所でログを確かめてフォーク待ちを解く', async () => {
+    const { sourceId, live } = sourceTabWithClearedConversation();
+    transcriptsExist([RECORDED, MANUAL]);
+    await pollOnce([live]);
+    const forkId = useAppStore.getState().forkClaudeTab(sourceId, MANUAL)!;
+    computeClaudeLaunch(forkId, undefined);
+    const forked = useAppStore.getState().tabs[forkId].claudeSessionId!;
+    useAppStore.getState().setTabStatus(forkId, 'live', 'pty-2');
+    await pollOnce([live, { ...live, sessionId: forked, startedAt: Date.now() }]);
+
+    // メッセージを送ってすぐ /exit した (ログはあるが、もう動いていない)
+    transcriptsExist([RECORDED, MANUAL, forked]);
+    await pollOnce([live]);
+
+    expect(useAppStore.getState().tabs[forkId].claudeForkFrom).toBeUndefined();
+  });
+
+  it('一度も観測できていないフォーク先は調べない (WSL の distro が分からないまま探さない)', async () => {
+    const { sourceId, live } = sourceTabWithClearedConversation();
+    transcriptsExist([RECORDED, MANUAL]);
+    await pollOnce([live]);
+    const forkId = useAppStore.getState().forkClaudeTab(sourceId, MANUAL)!;
+    computeClaudeLaunch(forkId, undefined);
+    const forked = useAppStore.getState().tabs[forkId].claudeSessionId!;
+    vi.mocked(invoke).mockClear();
+
+    await pollOnce([live]);
+
+    expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(
+      'claude_transcript_exists',
+      expect.objectContaining({ sessionId: forked }),
+    );
+    expect(useAppStore.getState().tabs[forkId].claudeForkFrom).toBe(MANUAL);
   });
 });

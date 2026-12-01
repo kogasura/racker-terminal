@@ -84,6 +84,14 @@ describe('selectTabItem', () => {
     expect(selectTabItem(tab(), false).hasClaudeSession).toBe(false);
     expect(selectTabItem(tab({ claudeSessionId: 'abc' }), false).hasClaudeSession).toBe(true);
   });
+
+  it('フォーク元にする会話が分かるタブだけ「会話をフォーク」を出す', () => {
+    expect(selectTabItem(tab(), false).canForkClaude).toBe(false);
+    expect(selectTabItem(tab({ claudeSessionId: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab' }), false).canForkClaude).toBe(true);
+    expect(selectTabItem(tab({ claudeLiveSessionId: '7df4caf0-ba89-4e46-883d-2f4c45cfa556' }), false).canForkClaude).toBe(true);
+    // UUID の形でない ID はシェルへ渡さないので、フォークもさせない
+    expect(selectTabItem(tab({ claudeSessionId: 'abc' }), false).canForkClaude).toBe(false);
+  });
 });
 
 describe('selectMoveTargets', () => {

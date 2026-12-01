@@ -249,6 +249,28 @@ export interface Tab {
    */
   claudeSessionOptOutId?: string;
   /**
+   * いまこのタブで動いていると確かめられた claude セッションの ID。
+   *
+   * Claude タブ (launchClaude=true) の claudeSessionId は racker が発番した ID のまま
+   * 動かないため、claude の中で `/clear` や `/resume` をして会話が切り替わっても
+   * 追従しない。「会話をフォークする」は**画面に出ている会話**から分かれたいので、
+   * 巡回で採用してよいと判断できた (applyClaudeSessions の adoptable) セッションの ID を
+   * ここに持つ。claude が終了した・確かめられない巡回では undefined に戻す。
+   *
+   * **ランタイム状態のため persist 対象外**。
+   */
+  claudeLiveSessionId?: string;
+  /**
+   * 「会話をフォークして新しいタブで開く」で作ったタブの、フォーク元の会話 ID。
+   *
+   * 値があるあいだは、起動時に `claude --resume <これ> --fork-session --session-id
+   * <claudeSessionId>` でフォークし直す。フォーク先の会話ログが作られたと確かめられたら
+   * 消し (confirmClaudeFork)、以後は claudeSessionId を普通に `--resume` する。
+   * ログが作られる前 (フォーク直後に何も送らないうち) に再起動しても、
+   * 存在しない会話を `--resume` して失敗しないようにするため。永続化対象。
+   */
+  claudeForkFrom?: string;
+  /**
    * true のとき、Claude 自動起動コマンドに `--dangerously-skip-permissions` を付与し、
    * 権限プロンプトをバイパスして起動する。launchClaude=true のタブにのみ意味を持つ。永続化対象。
    * セキュリティ上の影響が大きいため、お気に入りごとの明示 opt-in (既定 false)。
@@ -503,6 +525,8 @@ export interface ClosedTab {
   claudeSessionDistro?: string;
   claudeSessionLive?: boolean;
   claudeSeenAt?: number;
+  /** フォーク待ちのタブを閉じて戻したときも、フォークし直せるよう保存する。 */
+  claudeForkFrom?: string;
   /** 権限バイパス (--dangerously-skip-permissions) フラグを復元するため保存する。 */
   bypassPermissions?: boolean;
   /** ターミナル配色の上書き (Tab.themeId) を復元するため保存する。 */
@@ -516,7 +540,7 @@ export interface ClosedTab {
  *
  * Phase 4 A1 永続化 partialize 方針:
  * - Persist OFF（ランタイム状態）: activeTabId, lastActiveTabByGroup, editingId, tabs[*].status, tabs[*].ptyId, tabs[*].oscTitle, tabs[*].agentState, wslDistros
- * - Persist ON（復元対象）: groups, tabs[*].{id, groupId, userTitle, shell, cwd, args, env, launchClaude, claudeSessionId, claudeSessionCwd, claudeSessionDistro, claudeSessionLive, claudeSeenAt, bypassPermissions, themeId}, favorites, settings, activeGroupId
+ * - Persist ON（復元対象）: groups, tabs[*].{id, groupId, userTitle, shell, cwd, args, env, launchClaude, claudeSessionId, claudeSessionCwd, claudeSessionDistro, claudeSessionLive, claudeSeenAt, claudeForkFrom, bypassPermissions, themeId}, favorites, settings, activeGroupId
  */
 export interface AppState {
   /** グループの表示順序を保持する配列 */

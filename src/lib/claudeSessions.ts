@@ -618,6 +618,59 @@ export async function relaunchedSessionTabs(
   return result;
 }
 
+/** pendingForkChecks が見るタブ情報。 */
+export type ForkCheckTab = Pick<
+  Tab,
+  'id' | 'claudeForkFrom' | 'claudeSessionId' | 'claudeSessionCwd' | 'claudeSessionDistro'
+>;
+
+/** フォーク先の会話ログを確かめに行く 1 件。 */
+export interface ForkCheck {
+  tabId: string;
+  /** フォーク先 (= タブに記録した) 会話の ID。 */
+  sessionId: string;
+  cwd?: string;
+  distro?: string;
+}
+
+/**
+ * フォーク待ち (Tab.claudeForkFrom あり) のタブのうち、フォーク先の会話ログを
+ * 確かめに行けるものを返す純関数。
+ *
+ * ログの場所 (cwd / WSL distro) が分かるタブだけを対象にする:
+ * - フォーク先の claude がいま動いている → そのセッションが申告した場所
+ * - 動いていないが、以前に観測して記録がある → 記録した場所。ただしこの巡回で
+ *   見に行った範囲 (covered) に限る (WSL を間引いた tick に 9P を触らないため)
+ *
+ * どちらでもない (フォークした claude を一度も観測できていない) タブは調べない。
+ * distro の分からない WSL タブを Windows 側で探して「無い」と誤る心配がない。
+ */
+export function pendingForkChecks(
+  tabs: readonly ForkCheckTab[],
+  matches: ReadonlyMap<string, ClaudeSession>,
+  covered: ReadonlySet<string>,
+): ForkCheck[] {
+  return tabs.flatMap((tab) => {
+    if (!isSessionId(tab.claudeForkFrom) || !isSessionId(tab.claudeSessionId)) return [];
+    const location = forkLogLocation(tab, matches.get(tab.id), covered);
+    return location ? [{ tabId: tab.id, sessionId: tab.claudeSessionId, ...location }] : [];
+  });
+}
+
+function forkLogLocation(
+  tab: ForkCheckTab,
+  session: ClaudeSession | undefined,
+  covered: ReadonlySet<string>,
+): { cwd?: string; distro?: string } | null {
+  if (session !== undefined && session.sessionId === tab.claudeSessionId) {
+    return { cwd: session.cwd, distro: session.distro };
+  }
+  if (covered.has(tab.id) && tab.claudeSessionCwd !== undefined) {
+    return { cwd: tab.claudeSessionCwd, distro: tab.claudeSessionDistro };
+  }
+  return null;
+}
+
 /**
  * 会話ログ (`~/.claude/projects/<slug>/<id>.jsonl`) が存在するかを Rust に問い合わせる。
  * 調べられなかったとき（Claude 未使用・WSL に届かない・invoke の失敗）は null。

@@ -3678,3 +3678,156 @@ describe('テーマ (themeId)', () => {
     expect(migrated).toEqual(expected);
   });
 });
+
+describe('会話のフォーク (forkClaudeTab / confirmClaudeFork / claudeLiveSessionId)', () => {
+  const FROM = 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab';
+  const OTHER = '7df4caf0-ba89-4e46-883d-2f4c45cfa556';
+
+  beforeEach(() => {
+    resetStore();
+    vi.clearAllMocks();
+  });
+
+  function sourceTab(opts: Parameters<ReturnType<typeof useAppStore.getState>['createTab']>[1]) {
+    const g = useAppStore.getState().createGroup('G');
+    const first = useAppStore.getState().createTab(g, { userTitle: 'first' });
+    const src = useAppStore.getState().createTab(g, opts);
+    const last = useAppStore.getState().createTab(g, { userTitle: 'last' });
+    return { g, first, src, last };
+  }
+
+  it('元のタブの直後に、同じ場所・シェルの Claude タブとして開き、選択する', () => {
+    const { g, first, src, last } = sourceTab({
+      userTitle: 'racker',
+      shell: 'wsl.exe',
+      args: ['-d', 'Ubuntu', '--cd', '~/app'],
+      env: { A: '1' },
+      launchClaude: true,
+      claudeSessionId: OTHER,
+      bypassPermissions: true,
+      themeId: 'ember',
+    });
+
+    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+
+    const s = useAppStore.getState();
+    expect(s.groups.find((x) => x.id === g)!.tabIds).toEqual([first, src, forkId, last]);
+    expect(s.activeTabId).toBe(forkId);
+    expect(s.tabs[forkId]).toMatchObject({
+      userTitle: 'racker (fork)',
+      shell: 'wsl.exe',
+      args: ['-d', 'Ubuntu', '--cd', '~/app'],
+      env: { A: '1' },
+      themeId: 'ember',
+      launchClaude: true,
+      claudeForkFrom: FROM,
+      bypassPermissions: true,
+    });
+    // 元の会話の記録は写さない (2 枚のタブが同じ会話を resume しない)
+    expect(s.tabs[forkId].claudeSessionId).toBeUndefined();
+    // 配列は写しで、元のタブと共有しない
+    expect(s.tabs[forkId].args).not.toBe(s.tabs[src].args);
+  });
+
+  it('自分で claude を打ったタブからでも Claude タブとして開くが、権限バイパスは付けない', () => {
+    const { src } = sourceTab({ cwd: 'C:\dev', bypassPermissions: true });
+
+    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+
+    const tab = useAppStore.getState().tabs[forkId];
+    expect(tab.launchClaude).toBe(true);
+    expect(tab.bypassPermissions).toBeUndefined();
+    expect(tab.userTitle).toBe('Terminal (fork)');
+  });
+
+  it('元のタブが無ければ何もしない', () => {
+    expect(useAppStore.getState().forkClaudeTab('missing', FROM)).toBeNull();
+  });
+
+  it('confirmClaudeFork: 記録した会話のときだけフォーク待ちを解く', () => {
+    const { src } = sourceTab({ launchClaude: true });
+    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+    useAppStore.getState().setClaudeSessionId(forkId, OTHER);
+
+    useAppStore.getState().confirmClaudeFork(forkId, FROM);
+    expect(useAppStore.getState().tabs[forkId].claudeForkFrom).toBe(FROM);
+
+    useAppStore.getState().confirmClaudeFork(forkId, OTHER);
+    expect(useAppStore.getState().tabs[forkId].claudeForkFrom).toBeUndefined();
+  });
+
+  it('記録を消すと、フォーク待ちも消える (次の起動でフォークし直さない)', () => {
+    const { src } = sourceTab({ launchClaude: true });
+    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+
+    useAppStore.getState().clearClaudeSession(forkId);
+
+    expect(useAppStore.getState().tabs[forkId].claudeForkFrom).toBeUndefined();
+  });
+
+  it('フォーク待ちのタブを閉じて戻しても、フォーク待ちのまま戻る', () => {
+    const { src } = sourceTab({ launchClaude: true });
+    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+    useAppStore.getState().setClaudeSessionId(forkId, OTHER);
+
+    useAppStore.getState().removeTab(forkId);
+    const restored = useAppStore.getState().restoreLastClosedTab()!;
+
+    expect(useAppStore.getState().tabs[restored]).toMatchObject({
+      claudeForkFrom: FROM,
+      claudeSessionId: OTHER,
+    });
+  });
+
+  it('フォーク待ちは保存し、いま動いている会話の ID は保存しない', () => {
+    const { src } = sourceTab({ launchClaude: true });
+    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+    useAppStore.getState().applyClaudeSessions(new Map([[src, { sessionId: OTHER }]]), {
+      adoptable: new Set([src]),
+    });
+    expect(useAppStore.getState().tabs[src].claudeLiveSessionId).toBe(OTHER);
+
+    const saved = useAppStore.persist.getOptions().partialize!(useAppStore.getState()) as {
+      tabs: Record<string, Record<string, unknown>>;
+    };
+
+    expect(saved.tabs[forkId].claudeForkFrom).toBe(FROM);
+    expect('claudeLiveSessionId' in saved.tabs[src]).toBe(false);
+  });
+
+  it('claudeLiveSessionId: 採用できたときだけ持ち、採用できない・claude が終わったら外す', () => {
+    const { src } = sourceTab({ launchClaude: true, claudeSessionId: FROM });
+    const apply = (adoptable: boolean, session?: { sessionId: string }) =>
+      useAppStore.getState().applyClaudeSessions(
+        new Map(session ? [[src, session]] : []),
+        { adoptable: new Set(adoptable ? [src] : []) },
+      );
+
+    apply(true, { sessionId: OTHER });
+    expect(useAppStore.getState().tabs[src].claudeLiveSessionId).toBe(OTHER);
+    // Claude タブの記録は発番した ID のまま (再起動で開く会話は変えない)
+    expect(useAppStore.getState().tabs[src].claudeSessionId).toBe(FROM);
+
+    // 同じフォルダに claude が複数あって 1 対 1 に決まらない → 他人の会話からフォークしない
+    apply(false, { sessionId: OTHER });
+    expect(useAppStore.getState().tabs[src].claudeLiveSessionId).toBeUndefined();
+
+    apply(true, { sessionId: OTHER });
+    apply(true);
+    expect(useAppStore.getState().tabs[src].claudeLiveSessionId).toBeUndefined();
+  });
+
+  it('claudeLiveSessionId が変わらない巡回ではタブを書き換えない (再レンダーを増やさない)', () => {
+    const { src } = sourceTab({ launchClaude: true, claudeSessionId: FROM });
+    const observe = () =>
+      useAppStore.getState().applyClaudeSessions(new Map([[src, { sessionId: OTHER }]]), {
+        adoptable: new Set([src]),
+      });
+    observe();
+    const before = useAppStore.getState().tabs[src];
+
+    observe();
+
+    expect(useAppStore.getState().tabs[src]).toBe(before);
+  });
+});

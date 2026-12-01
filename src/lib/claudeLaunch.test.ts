@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  claudeForkSourceId,
   planClaudeLaunch,
   MANUAL_RESUME_MAX_AGE_MS,
   type ClaudeLaunchTab,
@@ -223,5 +224,53 @@ describe('planClaudeLaunch — セッション ID の形（シェルへ渡す最
       { now: NOW },
     );
     expect(plan).toEqual({ kind: 'new' });
+  });
+});
+
+describe('planClaudeLaunch — 会話をフォークしたタブ', () => {
+  it('フォーク待ちで ID が未発番なら fork (発番は呼び出し側)', () => {
+    expect(
+      planClaudeLaunch({ launchClaude: true, claudeForkFrom: SESS, bypassPermissions: true }, { now: NOW }),
+    ).toEqual({ kind: 'fork', fromSessionId: SESS, sessionId: undefined, bypass: true });
+  });
+
+  it('発番済みなら同じ ID でフォークし直す (ログが確かめられるまで resume しない)', () => {
+    expect(
+      planClaudeLaunch(
+        { launchClaude: true, claudeForkFrom: SESS, claudeSessionId: ISSUED },
+        { now: NOW },
+      ),
+    ).toEqual({ kind: 'fork', fromSessionId: SESS, sessionId: ISSUED, bypass: false });
+  });
+
+  it('フォーク待ちが解けたら普通に resume する', () => {
+    expect(planClaudeLaunch({ launchClaude: true, claudeSessionId: ISSUED }, { now: NOW })).toEqual({
+      kind: 'resume', sessionId: ISSUED, bypass: false,
+    });
+  });
+
+  it('UUID の形でないフォーク元はシェルへ渡さない (フォークせず通常の起動)', () => {
+    expect(
+      planClaudeLaunch(
+        { launchClaude: true, claudeForkFrom: 'x; rm -rf ~', claudeSessionId: ISSUED },
+        { now: NOW },
+      ),
+    ).toEqual({ kind: 'resume', sessionId: ISSUED, bypass: false });
+  });
+});
+
+describe('claudeForkSourceId', () => {
+  it('いま動いている会話を、記録した会話より優先する (/clear 後も画面の会話から分かれる)', () => {
+    expect(claudeForkSourceId({ claudeLiveSessionId: SESS, claudeSessionId: ISSUED })).toBe(SESS);
+  });
+
+  it('動いていなければ記録した会話から分かれる', () => {
+    expect(claudeForkSourceId({ claudeSessionId: ISSUED })).toBe(ISSUED);
+  });
+
+  it('会話が分からない・UUID の形でないならフォークできない', () => {
+    expect(claudeForkSourceId({})).toBeNull();
+    expect(claudeForkSourceId({ claudeSessionId: 'not-a-uuid' })).toBeNull();
+    expect(claudeForkSourceId({ claudeLiveSessionId: '$(x)', claudeSessionId: ISSUED })).toBe(ISSUED);
   });
 });

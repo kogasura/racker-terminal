@@ -56,6 +56,8 @@ export type TabsPointerIntent =
   | { readonly type: 'tabs/tab-favorite-requested'; readonly tabId: string }
   /** Claude セッションの紐付けを切り離す */
   | { readonly type: 'tabs/claude-session-clear-requested'; readonly tabId: string }
+  /** タブで動いている claude の会話をフォークし、新しいタブで開く */
+  | { readonly type: 'tabs/claude-fork-requested'; readonly tabId: string }
   /** タブを別のグループの末尾へ移す */
   | {
       readonly type: 'tabs/tab-move-requested';

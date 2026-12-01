@@ -269,6 +269,53 @@ describe('tabs effects', () => {
     expect(useAppStore.getState().favorites).toHaveLength(0);
   });
 
+  it('fork-claude-session: いま動いている会話から、元のタブの直後にフォークしたタブを開く', async () => {
+    useAppStore.setState((s) => ({
+      tabs: {
+        ...s.tabs,
+        t1: { ...s.tabs.t1, claudeSessionId: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab', claudeLiveSessionId: '7df4caf0-ba89-4e46-883d-2f4c45cfa556' },
+      },
+    }));
+
+    boot().send({ type: 'tabs/claude-fork-requested', tabId: 't1' });
+
+    await vi.waitFor(() => expect(useAppStore.getState().groups[0].tabIds).toHaveLength(3));
+    const forkId = useAppStore.getState().groups[0].tabIds[1];
+    expect(useAppStore.getState().tabs[forkId]).toMatchObject({
+      launchClaude: true,
+      claudeForkFrom: '7df4caf0-ba89-4e46-883d-2f4c45cfa556',
+    });
+  });
+
+  it('fork-claude-session: フォーク元の会話ログが無い (まだ何も送っていない) なら開かない', async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    vi.mocked(invoke).mockResolvedValueOnce(false);
+    useAppStore.setState((s) => ({
+      tabs: { ...s.tabs, t1: { ...s.tabs.t1, claudeSessionId: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab' } },
+    }));
+
+    boot().send({ type: 'tabs/claude-fork-requested', tabId: 't1' });
+
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('claude_transcript_exists', expect.objectContaining({
+        sessionId: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab',
+      })),
+    );
+    await Promise.resolve();
+    expect(useAppStore.getState().groups[0].tabIds).toEqual(['t1', 't2']);
+  });
+
+  it('fork-claude-session: 会話の記録が無いタブでは何もしない', async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    vi.mocked(invoke).mockClear();
+
+    boot().send({ type: 'tabs/claude-fork-requested', tabId: 't1' });
+
+    await Promise.resolve();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(useAppStore.getState().groups[0].tabIds).toEqual(['t1', 't2']);
+  });
+
   it('open-quick-access: 一覧にあるフォルダで claude タブを開く', () => {
     useAppStore.setState({ quickAccess: [{ name: 'dev', path: 'C:/Users/me/dev' }] });
     const before = new Set(Object.keys(useAppStore.getState().tabs));

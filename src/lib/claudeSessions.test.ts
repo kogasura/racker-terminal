@@ -28,6 +28,7 @@ import {
   relaunchedSessionCandidates,
   relaunchedSessionTabs,
   claudeTranscriptExists,
+  pendingForkChecks,
   type RelaunchTab,
 } from './claudeSessions';
 
@@ -829,5 +830,42 @@ describe('claudeTranscriptExists', () => {
     await expect(claudeTranscriptExists(SID, undefined, undefined)).resolves.toBeNull();
     vi.mocked(invoke).mockRejectedValue(new Error('boom'));
     await expect(claudeTranscriptExists(SID, undefined, undefined)).resolves.toBeNull();
+  });
+});
+
+describe('pendingForkChecks', () => {
+  const FROM = 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab';
+  const FORKED = '7df4caf0-ba89-4e46-883d-2f4c45cfa556';
+  const pending = { id: 't1', claudeForkFrom: FROM, claudeSessionId: FORKED };
+
+  it('フォーク先の claude が動いていれば、そのセッションが申告した場所で確かめる', () => {
+    const session: ClaudeSession = { sessionId: FORKED, cwd: '/home/me/app', distro: 'Ubuntu' };
+    expect(pendingForkChecks([pending], new Map([['t1', session]]), new Set())).toEqual([
+      { tabId: 't1', sessionId: FORKED, cwd: '/home/me/app', distro: 'Ubuntu' },
+    ]);
+  });
+
+  it('動いていなければ、この巡回で見に行った範囲に限り記録した場所で確かめる', () => {
+    const tab = { ...pending, claudeSessionCwd: '/home/me/app', claudeSessionDistro: 'Ubuntu' };
+    expect(pendingForkChecks([tab], new Map(), new Set(['t1']))).toEqual([
+      { tabId: 't1', sessionId: FORKED, cwd: '/home/me/app', distro: 'Ubuntu' },
+    ]);
+    // WSL を間引いた tick (見に行っていない) では触らない
+    expect(pendingForkChecks([tab], new Map(), new Set())).toEqual([]);
+  });
+
+  it('別の会話に照合されたときは、その場所を使わない', () => {
+    const other: ClaudeSession = { sessionId: FROM, cwd: 'C:\\elsewhere' };
+    expect(pendingForkChecks([pending], new Map([['t1', other]]), new Set(['t1']))).toEqual([]);
+  });
+
+  it('フォーク待ちでない・ID が未発番・UUID の形でないタブは対象外', () => {
+    const session: ClaudeSession = { sessionId: FORKED, cwd: 'C:\\dev' };
+    const matches = new Map([['t1', session]]);
+    expect(pendingForkChecks([{ id: 't1', claudeSessionId: FORKED }], matches, new Set())).toEqual([]);
+    expect(pendingForkChecks([{ id: 't1', claudeForkFrom: FROM }], matches, new Set())).toEqual([]);
+    expect(
+      pendingForkChecks([{ ...pending, claudeForkFrom: 'x' }], matches, new Set()),
+    ).toEqual([]);
   });
 });

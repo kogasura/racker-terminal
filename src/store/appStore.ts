@@ -5,6 +5,7 @@ import { applyIdleTransition } from '../types';
 import { newId } from '../lib/id';
 import {
   nextAgentStateFromSession,
+  startedInsideTab,
   type ClaudeSession as ClaudeSessionInfo,
 } from '../lib/claudeSessions';
 import type { PrInfo as PrInfoValue } from '../lib/prStatus';
@@ -260,6 +261,25 @@ function staleRecordFields(tab: Tab, session: ClaudeSessionInfo): ClaudeRecordPa
 }
 
 /**
+ * フォーク元に使う「いまこのタブで動いている会話」(Tab.claudeLiveSessionId)。
+ *
+ * - (この巡回で採用したあとの) 記録と同じ ID → その会話 (ID で結びついているので取り違えない)
+ * - 採用してよい組 (1 対 1) で、かつタブを開いたあとに始まった claude → その会話。
+ *   `/clear` や `/resume` で会話が切り替わっても claude のプロセスは同じなので開始時刻は
+ *   変わらない。タブより前から動いていた外部の claude (VS Code など) はここで落ちる
+ * - それ以外 → null (claude は照合されているが、このタブの会話だと言い切れない)
+ */
+function liveSessionIdFor(
+  tab: Tab,
+  session: ClaudeSessionInfo,
+  canAdopt: boolean,
+): string | null {
+  if (session.sessionId === undefined) return null;
+  if (session.sessionId === tab.claudeSessionId) return session.sessionId;
+  return canAdopt && startedInsideTab(tab, session) ? session.sessionId : null;
+}
+
+/**
  * ユーザーが「Claude セッションの記録を消す」で切り離したセッションか。
  *
  * 記録を消すだけでは、同じフォルダでその claude が動き続けているかぎり
@@ -363,7 +383,7 @@ function hasSameClaudeRecord(tab: Tab, patch: ClaudeRecordPatch | undefined): bo
 function hasSameClaudeSession(
   tab: Tab,
   session: ClaudeSessionInfo,
-  next: { agentState: AgentState | undefined; liveSessionId: string | undefined },
+  next: { agentState: AgentState | undefined; liveSessionId: string | null },
   patch: ClaudeRecordPatch | undefined,
 ): boolean {
   return (
@@ -437,11 +457,9 @@ function tabWithClaudeSession(
   const patch = canAdopt
     ? adoptedClaudeFields(tab, session, opts)
     : staleRecordFields(tab, session);
-  // フォーク元に使う「いま動いている会話」。復元の根拠と同じく、採用してよいと
-  // 判断できたときだけ持つ (同じフォルダの別タブの会話からフォークしないため)
   const next = {
     agentState: nextAgentState,
-    liveSessionId: canAdopt ? session.sessionId : undefined,
+    liveSessionId: liveSessionIdFor({ ...tab, ...patch }, session, canAdopt),
   };
 
   if (hasSameClaudeSession(tab, session, next, patch)) return tab;

@@ -9,7 +9,7 @@
 import { prBadgeKind, prTooltip } from '../../lib/prStatus';
 import { buildProfileTemplates } from '../../lib/profileTemplates';
 import { quickAccessMode, type QuickAccessSettings } from '../../lib/quickAccess';
-import { claudeForkSourceId } from '../../lib/claudeLaunch';
+import { claudeForkSource } from '../../lib/claudeLaunch';
 import {
   getTabDisplayTitle,
   AGENT_STATE_LABEL,
@@ -84,7 +84,7 @@ export interface TabItemViewModel {
   readonly pr: PrBadgeViewModel | null;
   /** Claude セッションの記録を持っているか (メニュー項目の出し分け)。 */
   readonly hasClaudeSession: boolean;
-  /** 会話をフォークできるか (フォーク元にする会話の ID が分かる)。 */
+  /** 会話をフォークできるか (フォーク元にする会話と、その会話ログの場所が分かる)。 */
   readonly canForkClaude: boolean;
 }
 
@@ -123,7 +123,7 @@ export function selectTabItem(tab: Tab | undefined, isEditing: boolean): TabItem
         ? null
         : { kind, label: `#${tab.prNumber}`, tooltip: prTooltip(pr), url: tab.prUrl },
     hasClaudeSession: tab.claudeSessionId !== undefined,
-    canForkClaude: claudeForkSourceId(tab) !== null,
+    canForkClaude: claudeForkSource(tab) !== null,
   };
 }
 

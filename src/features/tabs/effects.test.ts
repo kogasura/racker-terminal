@@ -269,7 +269,9 @@ describe('tabs effects', () => {
     expect(useAppStore.getState().favorites).toHaveLength(0);
   });
 
-  it('fork-claude-session: いま動いている会話から、元のタブの直後にフォークしたタブを開く', async () => {
+  it('fork-claude-session: いま動いている会話から、元のタブの直後にフォークしたタブを開く (ログの有無を調べられなくても開く)', async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    vi.mocked(invoke).mockResolvedValueOnce(null);
     useAppStore.setState((s) => ({
       tabs: {
         ...s.tabs,
@@ -290,30 +292,57 @@ describe('tabs effects', () => {
   it('fork-claude-session: フォーク元の会話ログが無い (まだ何も送っていない) なら開かない', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     vi.mocked(invoke).mockResolvedValueOnce(false);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fork = stubAction('forkClaudeTab');
     useAppStore.setState((s) => ({
       tabs: { ...s.tabs, t1: { ...s.tabs.t1, claudeSessionId: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab' } },
     }));
 
     boot().send({ type: 'tabs/claude-fork-requested', tabId: 't1' });
 
-    await vi.waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('claude_transcript_exists', expect.objectContaining({
-        sessionId: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab',
-      })),
-    );
-    await Promise.resolve();
-    expect(useAppStore.getState().groups[0].tabIds).toEqual(['t1', 't2']);
+    // 「開かない」と決めたところまで待ってから数える
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(fork.calls).toHaveLength(0);
+    fork.restore();
+    warn.mockRestore();
+  });
+
+  it('fork-claude-session: WSL のタブは起動引数の distro で会話ログを探す', async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    vi.mocked(invoke).mockClear();
+    const fork = stubAction('forkClaudeTab');
+    useAppStore.setState((s) => ({
+      tabs: {
+        ...s.tabs,
+        t1: {
+          ...s.tabs.t1,
+          shell: 'wsl.exe',
+          args: ['-d', 'Ubuntu-22.04', '--cd', '~/app'],
+          claudeSessionId: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab',
+        },
+      },
+    }));
+
+    boot().send({ type: 'tabs/claude-fork-requested', tabId: 't1' });
+
+    await vi.waitFor(() => expect(fork.calls).toHaveLength(1));
+    expect(invoke).toHaveBeenCalledWith('claude_transcript_exists', {
+      sessionId: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab', cwd: undefined, distro: 'Ubuntu-22.04',
+    });
+    fork.restore();
   });
 
   it('fork-claude-session: 会話の記録が無いタブでは何もしない', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     vi.mocked(invoke).mockClear();
+    const fork = stubAction('forkClaudeTab');
 
     boot().send({ type: 'tabs/claude-fork-requested', tabId: 't1' });
 
     await Promise.resolve();
     expect(invoke).not.toHaveBeenCalled();
-    expect(useAppStore.getState().groups[0].tabIds).toEqual(['t1', 't2']);
+    expect(fork.calls).toHaveLength(0);
+    fork.restore();
   });
 
   it('open-quick-access: 一覧にあるフォルダで claude タブを開く', () => {

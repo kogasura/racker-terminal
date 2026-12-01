@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  claudeForkSource,
   claudeForkSourceId,
   planClaudeLaunch,
   MANUAL_RESUME_MAX_AGE_MS,
@@ -272,5 +273,35 @@ describe('claudeForkSourceId', () => {
     expect(claudeForkSourceId({})).toBeNull();
     expect(claudeForkSourceId({ claudeSessionId: 'not-a-uuid' })).toBeNull();
     expect(claudeForkSourceId({ claudeLiveSessionId: '$(x)', claudeSessionId: ISSUED })).toBe(ISSUED);
+  });
+
+  it('claude は動いているが、このタブの会話だと言い切れない (null) ならフォークさせない', () => {
+    expect(claudeForkSourceId({ claudeLiveSessionId: null, claudeSessionId: ISSUED })).toBeNull();
+  });
+});
+
+describe('claudeForkSource — 会話ログを探す場所', () => {
+  const base = { id: 't1', claudeSessionId: ISSUED };
+
+  it('観測した場所の記録を使う', () => {
+    expect(
+      claudeForkSource({ ...base, claudeSessionCwd: '/home/me/app', claudeSessionDistro: 'Ubuntu', shell: 'wsl.exe' }),
+    ).toEqual({ sessionId: ISSUED, cwd: '/home/me/app', distro: 'Ubuntu' });
+  });
+
+  it('WSL で記録が無ければ、起動引数の -d から distro を取る (Windows 側を探さない)', () => {
+    expect(
+      claudeForkSource({ ...base, shell: 'wsl.exe', args: ['-d', 'Ubuntu-22.04', '--cd', '~/app'] }),
+    ).toEqual({ sessionId: ISSUED, cwd: undefined, distro: 'Ubuntu-22.04' });
+  });
+
+  it('distro の分からない WSL タブはフォークさせない (フォークしたタブも追えないため)', () => {
+    expect(claudeForkSource({ ...base, shell: 'wsl.exe', args: ['--cd', '~/app'] })).toBeNull();
+  });
+
+  it('Windows のタブは distro なしで探す', () => {
+    expect(claudeForkSource({ ...base, shell: 'nu', cwd: 'C:\\dev' })).toEqual({
+      sessionId: ISSUED, cwd: undefined, distro: undefined,
+    });
   });
 });

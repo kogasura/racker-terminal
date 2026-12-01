@@ -255,11 +255,18 @@ export interface Tab {
    * 動かないため、claude の中で `/clear` や `/resume` をして会話が切り替わっても
    * 追従しない。「会話をフォークする」は**画面に出ている会話**から分かれたいので、
    * 巡回で採用してよいと判断できた (applyClaudeSessions の adoptable) セッションの ID を
-   * ここに持つ。claude が終了した・確かめられない巡回では undefined に戻す。
+   * ここに持つ。
+   *
+   * - 文字列: このタブで動いている会話。ID が記録と一致したか、採用してよい組で
+   *   かつタブを開いたあとに始まった claude のときだけ (外部の claude を掴まない)
+   * - null: claude は照合されているが、このタブの会話だと言い切れない
+   *   (同じフォルダに claude やタブが複数ある・タブより前から動いていた)。
+   *   **このあいだはフォークさせない** (記録した古い会話から黙って分かれないため)
+   * - undefined: claude が動いていない
    *
    * **ランタイム状態のため persist 対象外**。
    */
-  claudeLiveSessionId?: string;
+  claudeLiveSessionId?: string | null;
   /**
    * 「会話をフォークして新しいタブで開く」で作ったタブの、フォーク元の会話 ID。
    *

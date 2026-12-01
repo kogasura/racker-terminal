@@ -312,3 +312,68 @@ describe('会話のフォーク — 元のタブで動いている会話から�
     expect(useAppStore.getState().tabs[forkId].claudeForkFrom).toBe(MANUAL);
   });
 });
+
+describe('会話のフォーク — 画面の会話を言い切れないときはフォークさせない', () => {
+  it('/clear したタブと同じフォルダに別のタブがあると、古い会話から黙って分かれずフォークを出さない', async () => {
+    const { sourceId, live } = sourceTabWithClearedConversation();
+    // 同じフォルダの素のシェルタブ (1 対 1 に決まらなくなる)
+    const g = useAppStore.getState().tabs[sourceId].groupId;
+    useAppStore.getState().createTab(g, { cwd: CWD, shell: 'nu' });
+    transcriptsExist([RECORDED, MANUAL]);
+
+    await pollOnce([live]);
+
+    const source = useAppStore.getState().tabs[sourceId];
+    expect(source.claudeLiveSessionId).toBeNull();
+    expect(claudeForkSourceId(source)).toBeNull();
+  });
+
+  it('claude を終えたタブは、タブより前から動いていた外部の claude の会話をフォーク元にしない', async () => {
+    const { sourceId, live } = sourceTabWithClearedConversation();
+    transcriptsExist([RECORDED, MANUAL]);
+    // VS Code などで、タブを開く前から同じフォルダで動いている claude
+    const outside = { ...live, startedAt: LIVE_SINCE - 60_000 };
+
+    await pollOnce([outside]);
+
+    expect(claudeForkSourceId(useAppStore.getState().tabs[sourceId])).toBeNull();
+  });
+
+  it('claude が動いていなければ、記録している会話 (次に再開する会話) から分かれる', async () => {
+    const { sourceId } = sourceTabWithClearedConversation();
+    transcriptsExist([RECORDED]);
+
+    await pollOnce([]);
+
+    expect(claudeForkSourceId(useAppStore.getState().tabs[sourceId])).toBe(RECORDED);
+  });
+
+  it('フォーク先のログが「まだ無い」と分かったら、何か起きるまで探し直さない', async () => {
+    const { sourceId, live } = sourceTabWithClearedConversation();
+    transcriptsExist([RECORDED, MANUAL]);
+    await pollOnce([live]);
+    const forkId = useAppStore.getState().forkClaudeTab(sourceId, MANUAL)!;
+    computeClaudeLaunch(forkId, undefined);
+    const forked = useAppStore.getState().tabs[forkId].claudeSessionId!;
+    useAppStore.getState().setTabStatus(forkId, 'live', 'pty-2');
+    const idle: ClaudeSession = { ...live, sessionId: forked, status: 'idle', startedAt: Date.now() };
+    const known = new Set<string>();
+    const probes = new Map<string, string>();
+    const poll = (s: ClaudeSession) => reflectSessions([live, s], [], known, () => false, probes);
+    const forkProbes = () =>
+      vi.mocked(invoke).mock.calls.filter(
+        ([cmd, args]) =>
+          cmd === 'claude_transcript_exists' && (args as { sessionId: string }).sessionId === forked,
+      ).length;
+
+    await poll(idle);
+    await poll(idle);
+    await poll(idle);
+    expect(forkProbes()).toBe(1);
+
+    // メッセージを送ると状態が変わるので、確かめ直してフォーク待ちを解く
+    transcriptsExist([RECORDED, MANUAL, forked]);
+    await poll({ ...idle, status: 'busy' });
+    expect(useAppStore.getState().tabs[forkId].claudeForkFrom).toBeUndefined();
+  });
+});

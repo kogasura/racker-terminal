@@ -3795,26 +3795,38 @@ describe('会話のフォーク (forkClaudeTab / confirmClaudeFork / claudeLiveS
     expect('claudeLiveSessionId' in saved.tabs[src]).toBe(false);
   });
 
-  it('claudeLiveSessionId: 採用できたときだけ持ち、採用できない・claude が終わったら外す', () => {
+  it('claudeLiveSessionId: タブの中で始まった claude を 1 対 1 で採用できたときだけ持つ', () => {
     const { src } = sourceTab({ launchClaude: true, claudeSessionId: FROM });
-    const apply = (adoptable: boolean, session?: { sessionId: string }) =>
+    useAppStore.getState().setTabStatus(src, 'live', 'pty-1');
+    const liveSince = useAppStore.getState().tabs[src].liveSince!;
+    const apply = (adoptable: boolean, session?: { sessionId: string; startedAt?: number }) =>
       useAppStore.getState().applyClaudeSessions(
         new Map(session ? [[src, session]] : []),
         { adoptable: new Set(adoptable ? [src] : []) },
       );
+    const live = () => useAppStore.getState().tabs[src].claudeLiveSessionId;
 
-    apply(true, { sessionId: OTHER });
-    expect(useAppStore.getState().tabs[src].claudeLiveSessionId).toBe(OTHER);
+    // /clear で会話が切り替わった (同じ claude なので開始時刻はタブより後)
+    apply(true, { sessionId: OTHER, startedAt: liveSince + 1_000 });
+    expect(live()).toBe(OTHER);
     // Claude タブの記録は発番した ID のまま (再起動で開く会話は変えない)
     expect(useAppStore.getState().tabs[src].claudeSessionId).toBe(FROM);
 
-    // 同じフォルダに claude が複数あって 1 対 1 に決まらない → 他人の会話からフォークしない
-    apply(false, { sessionId: OTHER });
-    expect(useAppStore.getState().tabs[src].claudeLiveSessionId).toBeUndefined();
+    // 同じフォルダに claude やタブが複数あって 1 対 1 に決まらない → 言い切れない (null)
+    apply(false, { sessionId: OTHER, startedAt: liveSince + 1_000 });
+    expect(live()).toBeNull();
 
-    apply(true, { sessionId: OTHER });
+    // タブより前から動いていた claude (VS Code など外部) → 言い切れない (null)
+    apply(true, { sessionId: OTHER, startedAt: liveSince - 1_000 });
+    expect(live()).toBeNull();
+
+    // 記録と同じ ID なら、開始時刻や 1 対 1 に関係なくこのタブの会話
+    apply(false, { sessionId: FROM });
+    expect(live()).toBe(FROM);
+
+    // claude が終わった
     apply(true);
-    expect(useAppStore.getState().tabs[src].claudeLiveSessionId).toBeUndefined();
+    expect(live()).toBeUndefined();
   });
 
   it('claudeLiveSessionId が変わらない巡回ではタブを書き換えない (再レンダーを増やさない)', () => {

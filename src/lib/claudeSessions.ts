@@ -537,7 +537,10 @@ export interface RelaunchCandidate {
  * (たとえば VS Code で同じフォルダを開いている) は、ここで落ちる。
  * どちらかの時刻が分からなければ「確かめられない」として落とす（安全側）。
  */
-function startedInsideTab(tab: RelaunchTab, session: ClaudeSession): boolean {
+export function startedInsideTab(
+  tab: Pick<Tab, 'liveSince'>,
+  session: Pick<ClaudeSession, 'startedAt'>,
+): boolean {
   return (
     session.startedAt !== undefined &&
     tab.liveSince !== undefined &&
@@ -616,6 +619,78 @@ export async function relaunchedSessionTabs(
     if ((await transcriptExists(c)) === false) result.add(c.tabId);
   }
   return result;
+}
+
+/** pendingForkChecks が見るタブ情報。 */
+export type ForkCheckTab = Pick<
+  Tab,
+  'id' | 'claudeForkFrom' | 'claudeSessionId' | 'claudeSessionCwd' | 'claudeSessionDistro'
+>;
+
+/** フォーク先の会話ログを確かめに行く 1 件。 */
+export interface ForkCheck {
+  tabId: string;
+  /** フォーク先 (= タブに記録した) 会話の ID。 */
+  sessionId: string;
+  cwd?: string;
+  distro?: string;
+  /**
+   * 前回「まだ無い」と分かったときから、ログができうる出来事があったかを見分ける鍵。
+   * 同じ鍵のあいだは確かめ直さない (フォークして放置したタブで、無いと分かっている
+   * ログを毎 tick 探し回らないため。無いときの探索は projects 配下を全部見る)。
+   * - claude が動いている: セッションの更新時刻・状態が変わるか、1 分経つと変わる
+   *   (メッセージを送ると状態が変わる。更新時刻を申告しない版への保険で 1 分ごとにも見る)
+   * - 動いていない: 変わらない (止まった claude のログは増えない)
+   */
+  probeKey: string;
+}
+
+/** 1 分ごとに確かめ直すための時間の区切り (ForkCheck.probeKey)。 */
+const FORK_PROBE_INTERVAL_MS = 60_000;
+
+/**
+ * フォーク待ち (Tab.claudeForkFrom あり) のタブのうち、フォーク先の会話ログを
+ * 確かめに行けるものを返す純関数。
+ *
+ * ログの場所 (cwd / WSL distro) が分かるタブだけを対象にする:
+ * - フォーク先の claude がいま動いている → そのセッションが申告した場所
+ * - 動いていないが、以前に観測して記録がある → 記録した場所。ただしこの巡回で
+ *   見に行った範囲 (covered) に限る (WSL を間引いた tick に 9P を触らないため)
+ *
+ * どちらでもない (フォークした claude を一度も観測できていない) タブは調べない。
+ * distro の分からない WSL タブを Windows 側で探して「無い」と誤る心配がない。
+ */
+export function pendingForkChecks(
+  tabs: readonly ForkCheckTab[],
+  matches: ReadonlyMap<string, ClaudeSession>,
+  covered: ReadonlySet<string>,
+  now: number,
+): ForkCheck[] {
+  return tabs.flatMap((tab) => {
+    if (!isSessionId(tab.claudeForkFrom) || !isSessionId(tab.claudeSessionId)) return [];
+    const location = forkLogLocation(tab, matches.get(tab.id), covered, now);
+    return location ? [{ tabId: tab.id, sessionId: tab.claudeSessionId, ...location }] : [];
+  });
+}
+
+function forkLogLocation(
+  tab: ForkCheckTab,
+  session: ClaudeSession | undefined,
+  covered: ReadonlySet<string>,
+  now: number,
+): Omit<ForkCheck, 'tabId' | 'sessionId'> | null {
+  if (session !== undefined && session.sessionId === tab.claudeSessionId) {
+    const bucket = Math.floor(now / FORK_PROBE_INTERVAL_MS);
+    return {
+      cwd: session.cwd,
+      distro: session.distro,
+      probeKey: `running:${session.updatedAt ?? ''}:${session.status ?? ''}:${bucket}`,
+    };
+  }
+  if (covered.has(tab.id) && tab.claudeSessionCwd !== undefined) {
+    return { cwd: tab.claudeSessionCwd, distro: tab.claudeSessionDistro, probeKey: 'stopped' };
+  }
+  return null;
 }
 
 /**

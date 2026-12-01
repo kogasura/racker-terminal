@@ -18,6 +18,8 @@ import { getTabDisplayTitle } from '../../types';
 import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import { buildProfileTemplates } from '../../lib/profileTemplates';
 import { buildFolderLaunch } from '../../lib/openFolder';
+import { claudeForkSource } from '../../lib/claudeLaunch';
+import { claudeTranscriptExists } from '../../lib/claudeSessions';
 import {
   buildQuickAccessLaunch,
   quickAccessMode,
@@ -147,6 +149,24 @@ const handlers: HandlerMap = {
   },
 
   'clear-claude-session': (state, effect) => state.clearClaudeSession(effect.tabId),
+
+  'fork-claude-session': (state, effect) => {
+    const tab = state.tabs[effect.tabId];
+    const source = tab ? claudeForkSource(tab) : null;
+    if (source === null) return;
+
+    void (async () => {
+      // まだ 1 通も送っていない会話はログが無く、フォークできない (claude が
+      // 「会話が見つからない」で止まり、開いたタブは毎回フォークに失敗し続ける)。
+      // 無いと言い切れるときだけやめ、調べられないときは claude に任せる
+      const exists = await claudeTranscriptExists(source.sessionId, source.cwd, source.distro);
+      if (exists === false) {
+        console.warn('[fork-claude-session] フォーク元の会話ログが無いため開かない:', source.sessionId);
+        return;
+      }
+      useAppStore.getState().forkClaudeTab(effect.tabId, source.sessionId);
+    })();
+  },
 
   // 移動先の末尾に置く。moveTab 側が toIndex をクランプする
   'move-tab': (state, effect) =>

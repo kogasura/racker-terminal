@@ -95,6 +95,17 @@ describe('buildClaudeCommand', () => {
   });
 });
 
+describe('buildClaudeCommand — フォーク', () => {
+  it('フォーク元を --resume し、--fork-session でフォーク先の ID を渡す', () => {
+    expect(buildClaudeCommand({ fork: 'src', sessionId: 'new' })).toBe(
+      'claude --resume src --fork-session --session-id new',
+    );
+    expect(buildClaudeCommand({ fork: 'src', sessionId: 'new' }, { bypass: true })).toBe(
+      'claude --resume src --fork-session --session-id new --dangerously-skip-permissions',
+    );
+  });
+});
+
 describe('buildWslClaudeArgs', () => {
   it('baseArgs の末尾に直接 exec 起動コマンドを注入する', () => {
     const out = buildWslClaudeArgs(

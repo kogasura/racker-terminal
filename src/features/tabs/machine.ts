@@ -49,6 +49,7 @@ export type TabsEffect =
   | { readonly kind: 'duplicate-tab'; readonly tabId: string }
   | { readonly kind: 'favorite-tab'; readonly tabId: string }
   | { readonly kind: 'clear-claude-session'; readonly tabId: string }
+  | { readonly kind: 'fork-claude-session'; readonly tabId: string }
   | { readonly kind: 'move-tab'; readonly tabId: string; readonly toGroupId: string }
   | { readonly kind: 'move-tab-to-new-group'; readonly tabId: string }
   | { readonly kind: 'activate-group'; readonly groupId: string }
@@ -182,6 +183,9 @@ const handlers: HandlerMap = {
 
   'tabs/claude-session-clear-requested': (state, event) =>
     dispatch(state, { kind: 'clear-claude-session', tabId: event.tabId }),
+
+  'tabs/claude-fork-requested': (state, event) =>
+    dispatch(state, { kind: 'fork-claude-session', tabId: event.tabId }),
 
   'tabs/tab-move-requested': (state, event) =>
     dispatch(state, { kind: 'move-tab', tabId: event.tabId, toGroupId: event.toGroupId }),

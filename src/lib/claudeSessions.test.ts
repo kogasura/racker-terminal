@@ -28,6 +28,7 @@ import {
   relaunchedSessionCandidates,
   relaunchedSessionTabs,
   claudeTranscriptExists,
+  pendingForkChecks,
   type RelaunchTab,
 } from './claudeSessions';
 
@@ -829,5 +830,57 @@ describe('claudeTranscriptExists', () => {
     await expect(claudeTranscriptExists(SID, undefined, undefined)).resolves.toBeNull();
     vi.mocked(invoke).mockRejectedValue(new Error('boom'));
     await expect(claudeTranscriptExists(SID, undefined, undefined)).resolves.toBeNull();
+  });
+});
+
+describe('pendingForkChecks', () => {
+  const FROM = 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab';
+  const FORKED = '7df4caf0-ba89-4e46-883d-2f4c45cfa556';
+  const NOW = 1_800_000_000_000;
+  const pending = { id: 't1', claudeForkFrom: FROM, claudeSessionId: FORKED };
+  const checks = (
+    tabs: Parameters<typeof pendingForkChecks>[0],
+    matches: Map<string, ClaudeSession>,
+    covered: string[] = [],
+    now = NOW,
+  ) => pendingForkChecks(tabs, matches, new Set(covered), now);
+
+  it('フォーク先の claude が動いていれば、そのセッションが申告した場所で確かめる', () => {
+    const session: ClaudeSession = { sessionId: FORKED, cwd: '/home/me/app', distro: 'Ubuntu' };
+    expect(checks([pending], new Map([['t1', session]]))).toEqual([
+      expect.objectContaining({ tabId: 't1', sessionId: FORKED, cwd: '/home/me/app', distro: 'Ubuntu' }),
+    ]);
+  });
+
+  it('動いていなければ、この巡回で見に行った範囲に限り記録した場所で確かめる', () => {
+    const tab = { ...pending, claudeSessionCwd: '/home/me/app', claudeSessionDistro: 'Ubuntu' };
+    expect(checks([tab], new Map(), ['t1'])).toEqual([
+      { tabId: 't1', sessionId: FORKED, cwd: '/home/me/app', distro: 'Ubuntu', probeKey: 'stopped' },
+    ]);
+    // WSL を間引いた tick (見に行っていない) では触らない
+    expect(checks([tab], new Map())).toEqual([]);
+  });
+
+  it('確かめ直す鍵は、状態・更新時刻が変わるか 1 分経つと変わる (止まっていれば変わらない)', () => {
+    const session: ClaudeSession = { sessionId: FORKED, cwd: 'C:\dev', status: 'idle', updatedAt: 1 };
+    const key = (s: ClaudeSession, now = NOW) => checks([pending], new Map([['t1', s]]), [], now)[0].probeKey;
+
+    expect(key(session, NOW + 1_000)).toBe(key(session));
+    expect(key({ ...session, status: 'busy' })).not.toBe(key(session));
+    expect(key({ ...session, updatedAt: 2 })).not.toBe(key(session));
+    expect(key(session, NOW + 60_000)).not.toBe(key(session));
+  });
+
+  it('別の会話に照合されたときは、その場所を使わない', () => {
+    const other: ClaudeSession = { sessionId: FROM, cwd: 'C:\elsewhere' };
+    expect(checks([pending], new Map([['t1', other]]), ['t1'])).toEqual([]);
+  });
+
+  it('フォーク待ちでない・ID が未発番・UUID の形でないタブは対象外', () => {
+    const session: ClaudeSession = { sessionId: FORKED, cwd: 'C:\dev' };
+    const matches = new Map([['t1', session]]);
+    expect(checks([{ id: 't1', claudeSessionId: FORKED }], matches)).toEqual([]);
+    expect(checks([{ id: 't1', claudeForkFrom: FROM }], matches)).toEqual([]);
+    expect(checks([{ ...pending, claudeForkFrom: 'x' }], matches)).toEqual([]);
   });
 });

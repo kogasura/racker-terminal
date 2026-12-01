@@ -28,6 +28,7 @@ import {
   relaunchedSessionCandidates,
   relaunchedSessionTabs,
   claudeTranscriptExists,
+  pendingForkChecks,
   type ClaudeSession,
   type RelaunchTab,
 } from '../../lib/claudeSessions';
@@ -107,6 +108,38 @@ export async function resolveRelaunchedTabs(
 }
 
 /**
+ * フォーク待ちのタブで、フォーク先の会話ログが作られていればフォーク待ちを解く。
+ *
+ * フォーク先のログは最初のメッセージを送るまで作られないことがあるので、
+ * 作られたと確かめるまでは起動のたびにフォークし直させている (Tab.claudeForkFrom)。
+ * 確かめたあとは普通の resume に戻す。フォーク待ちのタブが無い tick では何もしない。
+ *
+ * テストのため export している。
+ */
+export async function confirmForkedTabs(
+  matches: ReadonlyMap<string, ClaudeSession>,
+  covered: ReadonlySet<string>,
+  caches: { knownTranscripts: Set<string>; forkProbes: Map<string, string> },
+  isCancelled: () => boolean,
+): Promise<void> {
+  const tabs = Object.values(useAppStore.getState().tabs);
+  const checks = pendingForkChecks(tabs, matches, covered, Date.now())
+    // 前回「無い」と分かってから何も起きていなければ確かめ直さない (ForkCheck.probeKey)
+    .filter((c) => caches.forkProbes.get(c.sessionId) !== c.probeKey);
+  for (const c of checks) {
+    const exists = caches.knownTranscripts.has(c.sessionId)
+      ? true
+      : await claudeTranscriptExists(c.sessionId, c.cwd, c.distro);
+    if (isCancelled()) return;
+    // 調べられなかった (null) ときは控えず、次の tick で確かめ直す
+    if (exists === false) caches.forkProbes.set(c.sessionId, c.probeKey);
+    if (exists !== true) continue;
+    caches.knownTranscripts.add(c.sessionId);
+    useAppStore.getState().confirmClaudeFork(c.tabId, c.sessionId);
+  }
+}
+
+/**
  * 巡回 1 回ぶんの「照合 → 乗り換え判定 → store へ反映」。
  *
  * ClaudeSessionsRoot の巡回から呼ぶ本体で、テストも同じ関数を通す
@@ -122,6 +155,7 @@ export async function reflectSessions(
   distros: string[],
   knownTranscripts: Set<string>,
   isCancelled: () => boolean,
+  forkProbes: Map<string, string> = new Map(),
 ): Promise<{
   matches: Map<string, ClaudeSession>;
   covered: Set<string>;
@@ -158,6 +192,9 @@ export async function reflectSessions(
   if (isCancelled()) return null;
   // 待っているあいだに store が動いていても、反映は set の中で最新の tabs に対して行われる
   useAppStore.getState().applyClaudeSessions(matches, { adoptable, covered, relaunched });
+  // 反映のあとに見る (いま採用した場所の記録を使えるように)
+  await confirmForkedTabs(matches, covered, { knownTranscripts, forkProbes }, isCancelled);
+  if (isCancelled()) return null;
   return { matches, covered, activeTabId: after.activeTabId };
 }
 
@@ -172,8 +209,10 @@ export function ClaudeSessionsRoot({ children }: { children: ReactNode }) {
     let cancelled = false;
     // WSL 側を間引くための通し番号（shouldPollWsl 参照）
     let tickCount = 0;
-    // 会話ログがあると分かった claude セッション ID (resolveRelaunchedTabs 参照)
+    // 会話ログがあると分かった claude セッション ID (resolveRelaunchedTabs / confirmForkedTabs 参照)
     const knownTranscripts = new Set<string>();
+    // フォーク先のログが「まだ無い」と分かったときの鍵 (confirmForkedTabs 参照)
+    const forkProbes = new Map<string, string>();
     // 前回が終わるまで次を出さない。WSL 側は `\\wsl.localhost\` 越しで
     // 1 回に数秒かかることがあり、2 秒間隔だと要求が積み上がってしまう。
     let running = false;
@@ -225,7 +264,9 @@ export function ClaudeSessionsRoot({ children }: { children: ReactNode }) {
       // 逆に失敗まで通すと、invoke が一度こけただけで全タブが「消えた」扱いになる。
       if (cancelled || raw === null) return;
 
-      const reflected = await reflectSessions(raw, distros, knownTranscripts, () => cancelled);
+      const reflected = await reflectSessions(
+        raw, distros, knownTranscripts, () => cancelled, forkProbes,
+      );
       if (reflected === null) return;
 
       // ついでにアクティブタブの会話ログも読み、ステータスバーへ流す。

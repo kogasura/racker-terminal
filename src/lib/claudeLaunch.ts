@@ -1,5 +1,6 @@
 import type { Tab } from '../types';
-import { cwdMatches, isSessionId, type TabForMatch } from './claudeSessions';
+import { cwdMatches, isSessionId, tabDistro, type TabForMatch } from './claudeSessions';
+import { isWslShell } from './profileTemplates';
 
 /**
  * タブを spawn するときに claude をどう起動するかの判断。
@@ -21,7 +22,13 @@ export type ClaudeLaunchPlan =
   /** 新しい会話を始める。UUID の発番と保存は呼び出し側の責務。 */
   | { kind: 'new' }
   /** 既存の会話を再開する。**ここから新規発番は絶対に起きない**。 */
-  | { kind: 'resume'; sessionId: string; bypass: boolean };
+  | { kind: 'resume'; sessionId: string; bypass: boolean }
+  /**
+   * 別の会話からフォークして始める (`--resume <from> --fork-session --session-id <id>`)。
+   * `sessionId` が無ければフォーク先の ID の発番と保存は呼び出し側の責務
+   * (new と同じ)。あれば前回の起動で発番済みなので、同じ ID でフォークし直す。
+   */
+  | { kind: 'fork'; fromSessionId: string; sessionId?: string; bypass: boolean };
 
 /**
  * planClaudeLaunch が見るタブ情報だけを抜き出した型。
@@ -35,6 +42,7 @@ export type ClaudeLaunchTab = Pick<
   | 'claudeSessionDistro'
   | 'claudeSessionLive'
   | 'claudeSeenAt'
+  | 'claudeForkFrom'
   | 'bypassPermissions'
   | 'shell'
   | 'cwd'
@@ -102,11 +110,85 @@ function isManualResumable(
   });
 }
 
+/** Claude タブ (launchClaude=true) の起動方法。planClaudeLaunch の表の上 3 行。 */
+function planClaudeTabLaunch(tab: ClaudeLaunchTab): ClaudeLaunchPlan {
+  const bypass = tab.bypassPermissions === true;
+  // フォーク先の会話ログが確かめられるまでは、フォークからやり直す
+  // (まだ存在しない会話を --resume すると失敗するため。Tab.claudeForkFrom 参照)
+  if (isSessionId(tab.claudeForkFrom)) {
+    return {
+      kind: 'fork',
+      fromSessionId: tab.claudeForkFrom,
+      sessionId: isSessionId(tab.claudeSessionId) ? tab.claudeSessionId : undefined,
+      bypass,
+    };
+  }
+  return isSessionId(tab.claudeSessionId)
+    ? { kind: 'resume', sessionId: tab.claudeSessionId, bypass }
+    : { kind: 'new' };   // Claude タブは「必ず claude が立つ」ので発番し直す
+}
+
+/**
+ * 「会話をフォークして新しいタブで開く」のフォーク元にする会話 ID。フォークできなければ null。
+ *
+ * - いまタブで動いていると確かめられた会話 (claudeLiveSessionId) があればそれ。
+ *   Claude タブの claudeSessionId は発番した ID のまま動かないので、claude の中で
+ *   `/clear` や `/resume` をしたあとは画面の会話と食い違うため
+ * - claude は動いているが、このタブの会話だと言い切れない (null) → フォークさせない。
+ *   記録した古い会話から黙って分かれるより、メニューを出さないほうがよい
+ * - claude が動いていなければ、記録している会話 (= 次に再開する会話) から分かれる
+ *
+ * ID はシェルへ渡すので、ここでも UUID の形を確かめる。
+ */
+export function claudeForkSourceId(
+  tab: Pick<Tab, 'claudeLiveSessionId' | 'claudeSessionId'>,
+): string | null {
+  if (tab.claudeLiveSessionId === null) return null;
+  if (isSessionId(tab.claudeLiveSessionId)) return tab.claudeLiveSessionId;
+  return isSessionId(tab.claudeSessionId) ? tab.claudeSessionId : null;
+}
+
+/** フォーク元の会話と、その会話ログを探す場所。 */
+export interface ClaudeForkSource {
+  sessionId: string;
+  cwd?: string;
+  distro?: string;
+}
+
+/**
+ * タブの会話をフォークできるなら、フォーク元とその会話ログの場所を返す。できなければ null。
+ *
+ * WSL のタブは distro が分からないとフォークさせない。会話ログを Windows 側で探して
+ * 「無い」と誤るうえ、フォークしたタブも巡回で追えず (coveredTabIds)、フォーク待ちが
+ * 解けないまま再起動のたびに失敗し続けるため。distro は観測した記録を優先し、
+ * 無ければ起動引数の `-d` から取る。
+ */
+export function claudeForkSource(
+  tab: Pick<
+    Tab,
+    | 'id'
+    | 'claudeLiveSessionId'
+    | 'claudeSessionId'
+    | 'claudeSessionCwd'
+    | 'claudeSessionDistro'
+    | 'shell'
+    | 'cwd'
+    | 'args'
+  >,
+): ClaudeForkSource | null {
+  const sessionId = claudeForkSourceId(tab);
+  if (sessionId === null) return null;
+  const distro = tab.claudeSessionDistro ?? tabDistro(tab);
+  if (distro === undefined && isWslShell(tab.shell)) return null;
+  return { sessionId, cwd: tab.claudeSessionCwd, distro };
+}
+
 /**
  * タブの claude 起動方法を決める。
  *
  * | launchClaude | 条件 | 結果 |
  * |---|---|---|
+ * | true | claudeForkFrom あり | fork（会話をフォークしたタブ。ログが確かめられるまで） |
  * | true | claudeSessionId あり | resume（bypass = tab.bypassPermissions）— 従来どおり |
  * | true | ID なし | new — 従来どおり |
  * | それ以外 | ID なし | none |
@@ -132,11 +214,7 @@ export function planClaudeLaunch(
   // ID の形は **resume を組み立てる直前にもう一度**確かめる（claudeSessions の
   // 入口でも捨てているが、ここは「シェルへ渡す最後の関門」なので二重に守る）。
   // 永続化済みの古い値や、将来 ID の入手経路が増えたときに素通しさせないため。
-  if (tab.launchClaude === true) {
-    return isSessionId(tab.claudeSessionId)
-      ? { kind: 'resume', sessionId: tab.claudeSessionId, bypass: tab.bypassPermissions === true }
-      : { kind: 'new' };   // Claude タブは「必ず claude が立つ」ので発番し直す
-  }
+  if (tab.launchClaude === true) return planClaudeTabLaunch(tab);
 
   // ここから下は手動起動タブ。ID が無ければそもそも再開する会話が無いので、
   // **`new` には決して倒さない**（自動起動 OFF のタブで勝手に claude が立ち上がる）。

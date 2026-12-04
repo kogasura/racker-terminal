@@ -6,6 +6,7 @@ import {
   pruneScrollback,
   SAVE_SCROLLBACK_LINES,
   RESTORE_BANNER,
+  toRestorableScreen,
 } from './scrollback';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -114,6 +115,39 @@ describe('scrollback', () => {
       invokeMock.mockRejectedValue(new Error('io'));
 
       await expect(pruneScrollback(['a'])).resolves.toBeUndefined();
+    });
+  });
+
+  describe('toRestorableScreen', () => {
+    // 全画面表示の claude を保存したときの実際の形
+    // （通常画面 → 代替画面の内容 → 末尾にモードの記録）
+    const fullscreenSave =
+      'shell> claude\r\n' +
+      '\x1b[?1049h\x1b[H' +
+      '\x1b[1mclaude の画面\x1b[0m\x1b[2A\x1b[64D' +
+      '\x1b[?2004h\x1b[?1004h\x1b[?1003h';
+
+    it('代替画面へ入らず、その内容は通常画面に続けて書く', () => {
+      // 代替画面のまま新しいプロセスが動くと、スクロールバックが無くスクロールできない
+      const restored = toRestorableScreen(fullscreenSave);
+      expect(restored).not.toContain('\x1b[?1049h');
+      expect(restored).toContain('shell> claude\r\n\r\n\x1b[1mclaude の画面\x1b[0m');
+    });
+
+    it('マウス追跡などのモードの記録を捨てる', () => {
+      // マウス追跡が残ると、ホイールが履歴のスクロールではなくプロセスへ送られる
+      const restored = toRestorableScreen(fullscreenSave);
+      expect(restored).not.toMatch(/\x1b\[\?\d+[hl]/);
+      expect(restored.endsWith('\x1b[2A\x1b[64D')).toBe(true);
+    });
+
+    it('挿入モードや解除側の記録（?7l など）も捨てる', () => {
+      expect(toRestorableScreen('text\x1b[4h\x1b[?7l\x1b[?1h')).toBe('text');
+    });
+
+    it('文字・色・カーソル移動だけの内容はそのまま返す', () => {
+      const plain = 'line1\r\n\x1b[38;2;255;0;0mred\x1b[0m\x1b[1A\x1b[3C\x1b[2X';
+      expect(toRestorableScreen(plain)).toBe(plain);
     });
   });
 

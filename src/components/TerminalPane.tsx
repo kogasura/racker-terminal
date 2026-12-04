@@ -19,7 +19,7 @@ import {
 } from '../lib/terminalRegistry';
 import { resizePty } from '../lib/pty';
 import type { PtyEvent } from '../lib/pty';
-import { loadScrollback, RESTORE_BANNER } from '../lib/scrollback';
+import { loadScrollback, RESTORE_BANNER, toRestorableScreen } from '../lib/scrollback';
 import '../styles/terminal.css';
 
 // (2.11) spawning タイムアウト定数
@@ -283,7 +283,7 @@ export const TerminalPane = memo(function TerminalPane({
       // どこまでが過去の出力かは読み取れる。
       void loadScrollback(tabId).then((saved) => {
         if (saved !== null && saved.length > 0) {
-          runtime.term.write(saved + RESTORE_BANNER);
+          runtime.term.write(toRestorableScreen(saved) + RESTORE_BANNER);
         }
       });
 

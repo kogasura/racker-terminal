@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type FormEvent, type ReactNode } from 'react';
+import { useState, useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { getVersion } from '@tauri-apps/api/app';
 import { useEmit } from '../architecture/chain';
@@ -182,7 +182,7 @@ function ThemeSettingsSection({
     <div className="dialog-field">
       <span className="dialog-label">テーマ</span>
       {isMissingTheme(options, value) && (
-        <small className="dialog-hint dialog-hint--warning">
+        <small className="dialog-hint">
           選んでいるテーマ（見つかりません: {value}）を読み込めません。ファイルを消したか、
           名前を変えた可能性があります。
         </small>
@@ -257,9 +257,12 @@ function TransparencyField({
 
 /** 設定ダイアログの節。見出しと、その下の項目をまとめる。 */
 function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
+  const titleId = useId();
   return (
-    <section className="settings-section" aria-label={title}>
-      <h3 className="settings-section__title">{title}</h3>
+    <section className="settings-section" aria-labelledby={titleId}>
+      <h3 id={titleId} className="settings-section__title">
+        {title}
+      </h3>
       {children}
     </section>
   );

@@ -271,6 +271,23 @@ describe('コンポーネントのレンダリング', () => {
     ).not.toThrow();
   });
 
+  it('FavoriteDialog: env の平文保存と権限バイパスの警告だけは目立つ色で出す', () => {
+    render(
+      <FavoriteDialog
+        mode="edit"
+        initial={{ id: 'f1', title: 'テスト', shell: 'pwsh.exe', launchClaude: true }}
+        onSubmit={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    const warnings = [...document.body.querySelectorAll('.dialog-hint--warning')].map(
+      (el) => el.textContent ?? '',
+    );
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain('平文保存');
+    expect(warnings[1]).toContain('--dangerously-skip-permissions');
+  });
+
   it('FavoriteDialog は未インストールの distro でも選択肢に残す', () => {
     // wslDistros が空でも、既存お気に入りが指す distro は distroOptions に載る
     useAppStore.setState({ wslDistros: [] });
@@ -837,6 +854,13 @@ describe('コンポーネントの操作', () => {
     await act(async () => {});
     const titles = [...document.body.querySelectorAll('.settings-section__title')].map((h) => h.textContent);
     expect(titles).toEqual(['外観', 'ターミナル', 'Claude', 'バージョン情報']);
+    const section = (title: string) =>
+      [...document.body.querySelectorAll('.settings-section')].find(
+        (s) => s.querySelector('.settings-section__title')?.textContent === title,
+      )?.textContent ?? '';
+    expect(section('外観')).toContain('背景透明度');
+    expect(section('ターミナル')).toContain('GPU で描画する');
+    expect(section('Claude')).toContain('デスクトップ通知');
     // 補足の説明文は出さない（状態を伝えるものだけ出す）
     expect(document.body.querySelector('.dialog-content .dialog-hint')).toBeNull();
   });

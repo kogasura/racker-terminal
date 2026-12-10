@@ -34,6 +34,14 @@ export interface ClaudeSession {
   version?: string;
   /** racker が付与する。Windows 側は undefined、WSL 側は distro 名 */
   distro?: string;
+  /**
+   * racker が付与する。この claude を起動した PTY の id（`pty_spawn` が返す id = `Tab.ptyId`）。
+   * PTY に渡した環境変数 `RACKER_PTY_ID` とプロセスの親子関係から Rust が突き止める。
+   * 突き止められなかった（古い claude・読めなかった・racker 以外で起動した）ときは undefined。
+   */
+  ptyId?: string;
+  /** claude が書く起動の種類。'interactive' など（将来増える可能性があるため string 型） */
+  kind?: string;
 }
 
 /**
@@ -226,6 +234,8 @@ export interface TabForMatch {
   claudeSessionId?: string;
   /** WSL タブかどうかの判定に使う。`-d` を書いていない既定 distro のタブを見分ける唯一の手掛かり */
   shell?: string;
+  /** いまの PTY の id（= Tab.ptyId）。照合のステージ 0（PTY の一致）に使う */
+  ptyId?: string;
 }
 
 /**
@@ -291,7 +301,7 @@ export function matchesHomeRelative(cd: string, sessionCwd: string): boolean {
  * `-d` を書いていない既定 distro のタブは undefined になるが、
  * そちらは cwdMatches が shell と組み合わせて Windows セッションと区別する。
  */
-export function tabDistro(tab: TabForMatch): string | undefined {
+export function tabDistro(tab: Pick<TabForMatch, 'args' | 'shell'>): string | undefined {
   const distro = parseWslArgs(tab.args).distro;
   return distro.length > 0 ? distro : undefined;
 }
@@ -304,8 +314,10 @@ export function tabDistro(tab: TabForMatch): string | undefined {
  * undefined だけを弾くと null が素通しされて `.length` で毎回落ちる。
  * ここは Windows で claude を使っている限り必ず通る経路なので、
  * 落ちるとセッション追跡が丸ごと死ぬ。
+ *
+ * タブに記録した distro と比べるとき（appStore）も同じ規則でそろえるので export している。
  */
-function sessionDistroOf(session: Pick<ClaudeSession, 'distro'>): string | undefined {
+export function sessionDistroOf(session: Pick<ClaudeSession, 'distro'>): string | undefined {
   const distro = session.distro;
   return typeof distro === 'string' && distro.length > 0 ? distro : undefined;
 }
@@ -315,8 +327,13 @@ function sessionDistroOf(session: Pick<ClaudeSession, 'distro'>): string | undef
  *
  * 同じ Linux パスは distro をまたいで普通に存在する（`/home/me/dev` は
  * どの distro にもある）ので、distro 一致は cwd 一致より先に効かせる必要がある。
+ *
+ * 記録した場所で claude を再開するときの「同じ側か」の判定にも使うので export している。
  */
-function distroMatches(tab: TabForMatch, session: Pick<ClaudeSession, 'distro'>): boolean {
+export function distroMatches(
+  tab: Pick<TabForMatch, 'args' | 'shell'>,
+  session: Pick<ClaudeSession, 'distro'>,
+): boolean {
   const tabSide = tabDistro(tab);
   const sessionSide = sessionDistroOf(session);
   if (tabSide !== undefined || sessionSide !== undefined) return tabSide === sessionSide;
@@ -328,10 +345,13 @@ function distroMatches(tab: TabForMatch, session: Pick<ClaudeSession, 'distro'>)
 /**
  * タブとセッションが「同じ階層で動いている」と言えるか。
  *
- * **照合（matchSessionsToTabs のステージ 2）・採用（adoptableTabIds）・
+ * **PTY で確かめられないセッション（ptyId が無いもの）について、
+ * 照合（matchSessionsToTabs のステージ 2）・採用（adoptableTabIds）・
  * 復元前の整合チェック（claudeLaunch）の 3 箇所がこの 1 つの述語を共有する。**
  * 判断を 1 箇所に集約することで、「照合では一致とみなしたのに復元時には不一致」
  * のような食い違いが原理的に起きないようにしている。
+ * PTY の一致で確定した組（ステージ 0）はこの述語を通らない。cd した先で起動した
+ * claude は、階層が違っていてもそのタブのものだと分かっているため。
  *
  * `--cd ~` のときだけホーム解決へ回し、それ以外は従来どおり tabCwdForMatch の完全一致。
  */
@@ -350,20 +370,146 @@ export function cwdMatches(
   return target !== null && tabCwdForMatch(tab) === target;
 }
 
+/** ptyId を、照合に使える値（空でない文字列）のときだけ返す。null が紛れ込んでも一致させない。 */
+function ptyIdOf(x: { ptyId?: string }): string | undefined {
+  return typeof x.ptyId === 'string' && x.ptyId.length > 0 ? x.ptyId : undefined;
+}
+
+/**
+ * ユーザーが対話している claude か。
+ *
+ * claude の中から起動した `claude -p` なども同じ PTY の子孫なので、同じ ptyId を持つ。
+ * それをタブの会話として掴むと、再開の対象が使い捨ての会話にすり替わるので外す。
+ * kind を書かない古い claude は対話とみなす（見分けられないものを落とすと何も結びつかない）。
+ */
+function isInteractive(session: ClaudeSession): boolean {
+  return typeof session.kind !== 'string' || session.kind === 'interactive';
+}
+
+/** 開始が早い順。startedAt が無いものは最後に回す。 */
+function byStartedAt(a: ClaudeSession, b: ClaudeSession): number {
+  return (a.startedAt ?? Number.MAX_SAFE_INTEGER) - (b.startedAt ?? Number.MAX_SAFE_INTEGER);
+}
+
+/**
+ * 同じ PTY の候補が複数あるときに、タブの会話を 1 つ選ぶ。
+ *
+ * 1. タブに記録した ID のもの（racker が起動した会話がまだ動いている）
+ * 2. 開始が最も早いもの（いちばん外側の claude。中から起動したものは後に始まる）
+ */
+function pickPtyCandidate(
+  tab: TabForMatch,
+  candidates: ClaudeSession[],
+): ClaudeSession | undefined {
+  const recorded = candidates.find(
+    (s) => tab.claudeSessionId !== undefined && s.sessionId === tab.claudeSessionId,
+  );
+  return recorded ?? [...candidates].sort(byStartedAt)[0];
+}
+
+/**
+ * ステージ 0: claude を起動した PTY がタブの PTY と一致する組を確定させる。
+ *
+ * Rust がプロセスの親子関係（WSL は環境変数 `RACKER_PTY_ID` も）から突き止めた結果なので、
+ * cd した先で起動した claude も、同じフォルダにタブが何枚あっても取り違えない。
+ * ptyId が片方でも無いものはここでは結びつけない（従来のステージ 1・2 に任せる）。
+ *
+ * **タブとセッションが同じ側（distroMatches）であることも条件にする。** Windows タブの
+ * シェルは WSLENV 経由で `RACKER_PTY_ID` を WSL へ渡すので、そのタブで `wsl` と打って
+ * 起動した WSL の claude も Windows タブの ptyId を持って届く（逆向きの interop も同様）。
+ * これを結びつけると、Windows タブに Linux の場所が記録され、再開・フォークが
+ * 側の違う場所で失敗し続ける。WSL セッションは 5 tick に 1 回しか見えないので、
+ * 状態ドットもばたつく。側の違うセッションは ptyId を持つのでステージ 2 の対象にも
+ * ならず、どのタブにも結びつかない。
+ */
+function matchByPty(sessions: ClaudeSession[], tabs: TabForMatch[]): Map<string, ClaudeSession> {
+  const result = new Map<string, ClaudeSession>();
+  for (const tab of tabs) {
+    const ptyId = ptyIdOf(tab);
+    if (ptyId === undefined) continue;
+    const candidates = sessions.filter(
+      (s) => ptyIdOf(s) === ptyId && isInteractive(s) && distroMatches(tab, s),
+    );
+    const hit = pickPtyCandidate(tab, candidates);
+    if (hit !== undefined) result.set(tab.id, hit);
+  }
+  return result;
+}
+
+/**
+ * ステージ 1: セッション ID の完全一致。result / usedSessions に書き足す。
+ *
+ * ステージ 0 で確定したタブとセッションは対象にしない。記録した会話が別のタブで
+ * 動いているなら、そのセッションはそちらのものであり、2 枚のタブが同じ会話を
+ * 掴むと再起動時に同じ会話を 2 か所で再開してしまう。
+ */
+function matchById(
+  sessions: ClaudeSession[],
+  tabs: TabForMatch[],
+  result: Map<string, ClaudeSession>,
+  usedSessions: Set<ClaudeSession>,
+): void {
+  const byId = new Map<string, ClaudeSession>();
+  for (const s of sessions) {
+    if (s.sessionId !== undefined && !usedSessions.has(s)) byId.set(s.sessionId, s);
+  }
+  for (const tab of tabs) {
+    if (result.has(tab.id) || tab.claudeSessionId === undefined) continue;
+    const hit = byId.get(tab.claudeSessionId);
+    if (hit !== undefined) {
+      result.set(tab.id, hit);
+      usedSessions.add(hit);
+    }
+  }
+}
+
+/**
+ * ステージ 2: 作業ディレクトリの一致（手動起動タブ向け）。result / usedSessions に書き足す。
+ *
+ * **ptyId を持つセッションは、ステージ 0 で確定しなかったものも含めて対象にしない。**
+ * 起動した PTY が分かっている以上、別のタブを cwd で掴ませる理由が無い
+ * （同じ PTY の `claude -p`、PTY の id がまだタブに反映されていない間、別の側のタブの
+ * PTY から起動した claude などを他のタブが拾わないため）。
+ * 閉じたタブの claude は Rust が ptyId を返さないので、従来どおり cwd 照合になる。
+ */
+function matchByCwd(
+  sessions: ClaudeSession[],
+  tabs: TabForMatch[],
+  result: Map<string, ClaudeSession>,
+  usedSessions: Set<ClaudeSession>,
+): void {
+  const remainingTabs = tabs.filter((t) => !result.has(t.id));
+  const remainingSessions = sessions
+    .filter((s) => !usedSessions.has(s) && ptyIdOf(s) === undefined && normalizeCwd(s.cwd) !== null)
+    .sort(byStartedAt);
+
+  for (const session of remainingSessions) {
+    const tab = remainingTabs.find((t) => !result.has(t.id) && cwdMatches(t, session));
+    if (tab !== undefined) {
+      result.set(tab.id, session);
+      usedSessions.add(session);
+    }
+  }
+}
+
 /**
  * セッション一覧をタブへ割り当てる。
  *
- * 2 段階で照合する:
+ * 3 段階で照合する:
  *
+ * 0. **PTY の一致** — claude を起動した PTY を Rust が突き止められたものは、
+ *    そのタブに確定させる（matchByPty）。cd した先の claude も、同じフォルダに
+ *    タブが複数あっても取り違えない。ID 一致より先に見る
  * 1. **セッション ID の完全一致** — racker が `--session-id` を付けて起動したタブは
  *    ID を知っているので確実に結びつく。これを先に確定させることで、
  *    同じディレクトリに複数タブがあっても取り違えない
- * 2. **作業ディレクトリの一致** — 手動で `claude` と打ったタブ用。
- *    未割り当てのタブと未割り当てのセッションだけを対象にし、
+ * 2. **作業ディレクトリの一致** — PTY を突き止められなかった手動起動の claude 用
+ *    （古い claude、読めなかった場合、racker 以外の claude）。
+ *    未割り当てのタブと、ptyId を持たない未割り当てのセッションだけを対象にし、
  *    古いセッションから順に、同じ cwd（cwdMatches）のタブへ 1 対 1 で割り当てる
  *
- * 曖昧なとき（同じ cwd にタブが複数ある等）は開始が早いもの同士を組にする。
- * 完全な正解は PID の親子関係を辿らないと出せないが、
+ * ステージ 2 で曖昧なとき（同じ cwd にタブが複数ある等）は開始が早いもの同士を組にする。
+ * 正解はステージ 0 のように PTY を突き止めないと出せないが、
  * **ここでの誤りは表示される状態が入れ替わるだけ**で破壊的な操作は起きない。
  * この緩さは表示にだけ許されるものなので、`--resume` の根拠にしてよいかは
  * 別関数 adoptableTabIds が厳密な条件で判断する（責務を分けている）。
@@ -374,38 +520,10 @@ export function matchSessionsToTabs(
   sessions: ClaudeSession[],
   tabs: TabForMatch[],
 ): Map<string, ClaudeSession> {
-  const result = new Map<string, ClaudeSession>();
-  const usedSessions = new Set<ClaudeSession>();
-
-  // --- 1. セッション ID の完全一致 ---
-  const byId = new Map<string, ClaudeSession>();
-  for (const s of sessions) {
-    if (s.sessionId !== undefined) byId.set(s.sessionId, s);
-  }
-  for (const tab of tabs) {
-    if (tab.claudeSessionId === undefined) continue;
-    const hit = byId.get(tab.claudeSessionId);
-    if (hit !== undefined) {
-      result.set(tab.id, hit);
-      usedSessions.add(hit);
-    }
-  }
-
-  // --- 2. 作業ディレクトリの一致（手動起動タブ向け） ---
-  const remainingTabs = tabs.filter((t) => !result.has(t.id));
-  const remainingSessions = sessions
-    .filter((s) => !usedSessions.has(s) && normalizeCwd(s.cwd) !== null)
-    // 開始が早いものから割り当てる。undefined は最後に回す
-    .sort((a, b) => (a.startedAt ?? Number.MAX_SAFE_INTEGER) - (b.startedAt ?? Number.MAX_SAFE_INTEGER));
-
-  for (const session of remainingSessions) {
-    const tab = remainingTabs.find((t) => !result.has(t.id) && cwdMatches(t, session));
-    if (tab !== undefined) {
-      result.set(tab.id, session);
-      usedSessions.add(session);
-    }
-  }
-
+  const result = matchByPty(sessions, tabs);
+  const usedSessions = new Set<ClaudeSession>(result.values());
+  matchById(sessions, tabs, result, usedSessions);
+  matchByCwd(sessions, tabs, result, usedSessions);
   return result;
 }
 
@@ -443,6 +561,29 @@ function isExclusivePair(
 }
 
 /**
+ * その組が「PTY の一致（ステージ 0）で成立したか」。
+ *
+ * claude を起動した PTY がタブの PTY だと確かめられているので、
+ * ID 一致と同じく取り違えようがない。よって採用条件を課す必要が無い。
+ * 側の条件（distroMatches）は matchByPty と同じにそろえる。ステージ 0 以外の経路で
+ * matches に入った側違いの組を、PTY の一致を理由に無条件で採用しないため。
+ */
+function isPtyBound(tab: TabForMatch, session: ClaudeSession | undefined): boolean {
+  const ptyId = ptyIdOf(tab);
+  return (
+    session !== undefined &&
+    ptyId !== undefined &&
+    ptyIdOf(session) === ptyId &&
+    distroMatches(tab, session)
+  );
+}
+
+/** その組が無条件で採用してよいもの（ステージ 0 か 1 で確定した組）か。 */
+function isBound(tab: TabForMatch, session: ClaudeSession | undefined): boolean {
+  return isPtyBound(tab, session) || isIdBound(tab, session);
+}
+
+/**
  * 「復元の根拠にしてよい」タブ ID を返す。
  *
  * 表示（状態ドット）は多少取り違えても表示が入れ替わるだけだが、
@@ -450,9 +591,14 @@ function isExclusivePair(
  * そこで matchSessionsToTabs の緩い照合結果に、ここで厳しいふるいを掛ける。
  *
  * 規則:
- * 1. ステージ 1 由来（racker 発番の ID が一致した組）は常に採用する
+ * 1. ステージ 0 由来（claude を起動した PTY がタブの PTY と一致した組）と
+ *    ステージ 1 由来（racker 発番の ID が一致した組）は常に採用する
  * 2. それ以外は「一致する未割当セッションがちょうど 1 件、かつ
- *    一致する未割当タブもちょうど 1 枚」のときだけ採用する
+ *    一致する未割当タブもちょうど 1 枚」のときだけ採用する。
+ *    この集計からは、1 で確定した組と、ptyId を持つセッションを外す。
+ *    同じフォルダのタブが何枚あっても、PTY で確定した組がほかのタブの
+ *    1 対 1 を崩さないようにするため（ptyId を持つセッションは、どのタブのものか
+ *    分かっている以上、ほかのタブの候補に数えない。ステージ 2 と同じ扱い）
  *
  * 「racker を起動した後に始まったセッションか」という条件は **意図的に持たない**。
  * 別のターミナルで先に claude を動かしておき、後から同じフォルダで racker のタブを開く、
@@ -472,12 +618,12 @@ export function adoptableTabIds(
   tabs: TabForMatch[],
   matches: ReadonlyMap<string, ClaudeSession>,
 ): Set<string> {
-  const idBoundTabs = tabs.filter((t) => isIdBound(t, matches.get(t.id)));
-  const boundSessions = new Set(idBoundTabs.map((t) => matches.get(t.id)));
-  const freeTabs = tabs.filter((t) => !isIdBound(t, matches.get(t.id)));
-  const freeSessions = sessions.filter((s) => !boundSessions.has(s));
+  const boundTabs = tabs.filter((t) => isBound(t, matches.get(t.id)));
+  const boundSessions = new Set(boundTabs.map((t) => matches.get(t.id)));
+  const freeTabs = tabs.filter((t) => !isBound(t, matches.get(t.id)));
+  const freeSessions = sessions.filter((s) => !boundSessions.has(s) && ptyIdOf(s) === undefined);
 
-  const result = new Set(idBoundTabs.map((t) => t.id));
+  const result = new Set(boundTabs.map((t) => t.id));
   for (const tab of freeTabs) {
     const session = matches.get(tab.id);
     if (session !== undefined && isExclusivePair(tab, session, freeTabs, freeSessions)) {
@@ -516,7 +662,15 @@ export function coveredTabIds(tabs: TabForMatch[], polledDistros: readonly strin
 /** relaunchedSessionCandidates が見るタブ情報。 */
 export type RelaunchTab = Pick<
   Tab,
-  'id' | 'launchClaude' | 'claudeSessionId' | 'claudeSessionCwd' | 'claudeSessionDistro' | 'liveSince'
+  | 'id'
+  | 'launchClaude'
+  | 'claudeSessionId'
+  | 'claudeSessionCwd'
+  | 'claudeSessionDistro'
+  | 'liveSince'
+  | 'cwd'
+  | 'args'
+  | 'shell'
 >;
 
 /** 「記録した ID の会話ログが無ければ乗り換える」候補。 */
@@ -560,10 +714,14 @@ export function startedInsideTab(
  * ここでは**ファイルを見ずに決められる条件**だけを確かめる:
  *
  * 1. Claude タブで、記録した ID が UUID の形をしている
- * 2. 照合されたセッションが記録した ID と違う（= 記録した会話はいま動いていない。
- *    動いていればステージ 1 の ID 一致で必ず結びつく）
+ * 2. 照合されたセッションが記録した ID と違う（= 記録した会話はこのタブでは動いていない。
+ *    このタブで動いていれば、ステージ 0 の PTY 一致かステージ 1 の ID 一致で結びつく）
  * 3. その組が adoptable（同じフォルダにセッション 1 件・タブ 1 枚の 1 対 1）
  * 4. そのセッションが、このタブの PTY が起動したあとに始まった（startedInsideTab）
+ * 5. そのセッションがタブの場所で動いている（cwdMatches）。Claude タブの再開は場所を
+ *    移さない（claudeLaunch.planClaudeTabLaunch）ので、cd した先の会話に乗り換えると、
+ *    次の再起動でその会話をタブの場所（別のフォルダ）で続けてしまう。PTY の一致（ステージ 0）
+ *    では cd 先の会話も adoptable になるため、ここで場所を確かめる
  *
  * 残る「記録した ID の会話ログが存在しない」は呼び出し側が確かめる
  * (relaunchedSessionTabs)。ログが残っている会話は `--resume` で戻れるので、
@@ -588,7 +746,7 @@ export function relaunchedSessionCandidates(
   return result;
 }
 
-/** relaunchedSessionCandidates の条件 1〜4 をすべて満たすか。 */
+/** relaunchedSessionCandidates の条件 1〜5 をすべて満たすか。 */
 function isRelaunchCandidate(
   tab: RelaunchTab,
   session: ClaudeSession,
@@ -600,7 +758,8 @@ function isRelaunchCandidate(
     session.sessionId !== undefined &&
     session.sessionId !== tab.claudeSessionId &&
     adoptable.has(tab.id) &&
-    startedInsideTab(tab, session)
+    startedInsideTab(tab, session) &&
+    cwdMatches(tab, session)
   );
 }
 
@@ -773,6 +932,8 @@ function normalizeSession(raw: RawClaudeSession): ClaudeSession {
     name: orUndefined(raw.name),
     version: orUndefined(raw.version),
     distro: orUndefined(raw.distro),
+    ptyId: orUndefined(raw.ptyId),
+    kind: orUndefined(raw.kind),
   };
 }
 

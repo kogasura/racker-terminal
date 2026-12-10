@@ -1,5 +1,13 @@
-import { describe, it, expect } from 'vitest';
-import { cwdBasename, sanitizeSessionName, buildWslClaudeArgs, buildClaudeCommand } from './launchPlan';
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+  cwdBasename,
+  sanitizeSessionName,
+  buildWslClaudeArgs,
+  buildClaudeCommand,
+  computeClaudeLaunch,
+} from './launchPlan';
+import { useAppStore } from '../../store/appStore';
+import type { Tab } from '../../types';
 import { isWslShell } from '../../lib/profileTemplates';
 import { isWslShell as isWslShellSrc } from '../../lib/profileTemplates';
 
@@ -136,5 +144,114 @@ describe('buildWslClaudeArgs', () => {
     // computeClaudeLaunch は `wslArgs === baseArgs` で「注入できなかった」を判定し
     // タイプ送信へフォールバックするため、同一参照で返すことが契約 (レビュー B1)。
     expect(out).toBe(base);
+  });
+});
+
+describe('computeClaudeLaunch — 手動タブを claude が動いていた場所で再開する', () => {
+  const SESS = '3f359448-17ed-4b3c-add4-5d85007efc91';
+  const RESUME = `claude --resume ${SESS}`;
+
+  /** 直前まで claude が動いていた手動タブを store に置く。 */
+  function putTab(overrides: Partial<Tab>): Tab {
+    const tab: Tab = {
+      id: 't1',
+      groupId: 'g1',
+      status: 'spawning',
+      claudeSessionId: SESS,
+      claudeSessionLive: true,
+      claudeSeenAt: Date.now() - 60_000,
+      ...overrides,
+    };
+    useAppStore.setState({ tabs: { t1: tab } });
+    return tab;
+  }
+
+  beforeEach(() => {
+    useAppStore.setState({ tabs: {} });
+  });
+
+  it('WSL: --cd を記録した場所に差し替えて直接 exec し、spawn の cwd は入れない', () => {
+    const tab = putTab({
+      shell: 'wsl.exe',
+      args: ['-d', 'Ubuntu-22.04', '--cd', '/home/u/p'],
+      cwd: 'C:\\Users\\u',
+      claudeSessionCwd: '/home/u/p/sub',
+      claudeSessionDistro: 'Ubuntu-22.04',
+    });
+    expect(computeClaudeLaunch('t1', tab.args)).toEqual({
+      args: [
+        '-d', 'Ubuntu-22.04', '--cd', '/home/u/p/sub',
+        '--', 'bash', '-ic', `${RESUME}; exec "$SHELL"`,
+      ],
+      bootstrap: undefined,
+      cwd: undefined,
+    });
+    // 永続化している起動引数は書き換えない (その回の起動だけ場所を移す)
+    expect(tab.args).toEqual(['-d', 'Ubuntu-22.04', '--cd', '/home/u/p']);
+    expect(useAppStore.getState().tabs.t1.args).toEqual(['-d', 'Ubuntu-22.04', '--cd', '/home/u/p']);
+  });
+
+  it('WSL: args に -- があるときは --cd だけ差し替え、タイプ送信 (bootstrap) に倒れる', () => {
+    const tab = putTab({
+      shell: 'wsl.exe',
+      args: ['-d', 'Ubuntu-22.04', '--cd', '/home/u/p', '--', 'nu'],
+      claudeSessionCwd: '/home/u/p/sub',
+      claudeSessionDistro: 'Ubuntu-22.04',
+    });
+    expect(computeClaudeLaunch('t1', tab.args)).toEqual({
+      args: ['-d', 'Ubuntu-22.04', '--cd', '/home/u/p/sub', '--', 'nu'],
+      bootstrap: RESUME,
+      cwd: undefined,
+    });
+  });
+
+  it('Windows: 記録が別のフォルダなら、その回の spawn の cwd をそのフォルダにする', () => {
+    const tab = putTab({
+      shell: 'nu',
+      cwd: 'C:\\dev\\app',
+      claudeSessionCwd: 'C:\\dev\\app\\sub',
+    });
+    expect(computeClaudeLaunch('t1', tab.args)).toEqual({
+      args: undefined,
+      bootstrap: RESUME,
+      cwd: 'C:\\dev\\app\\sub',
+    });
+    expect(useAppStore.getState().tabs.t1.cwd).toBe('C:\\dev\\app');
+  });
+
+  it('Windows: 記録がタブと同じフォルダなら cwd は差し替えない', () => {
+    const tab = putTab({ shell: 'nu', cwd: 'C:\\dev\\app', claudeSessionCwd: 'C:\\dev\\app' });
+    expect(computeClaudeLaunch('t1', tab.args)).toEqual({
+      args: undefined,
+      bootstrap: RESUME,
+      cwd: undefined,
+    });
+  });
+
+  it('Claude タブは記録した場所が違ってもタブの場所で起動する', () => {
+    const tab = putTab({
+      launchClaude: true,
+      shell: 'wsl.exe',
+      args: ['-d', 'Ubuntu-22.04', '--cd', '/home/u/p'],
+      claudeSessionCwd: '/home/u/p/sub',
+      claudeSessionDistro: 'Ubuntu-22.04',
+    });
+    expect(computeClaudeLaunch('t1', tab.args)).toEqual({
+      args: [
+        '-d', 'Ubuntu-22.04', '--cd', '/home/u/p',
+        '--', 'bash', '-ic', `${RESUME}; exec "$SHELL"`,
+      ],
+      bootstrap: undefined,
+      cwd: undefined,
+    });
+  });
+
+  it('場所が使えず階層も違えば何も起動しない', () => {
+    const tab = putTab({ shell: 'nu', cwd: 'C:\\dev\\app', claudeSessionCwd: '/home/u/p' });
+    expect(computeClaudeLaunch('t1', tab.args)).toEqual({
+      args: undefined,
+      bootstrap: undefined,
+      cwd: undefined,
+    });
   });
 });

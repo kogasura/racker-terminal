@@ -5,9 +5,13 @@ import { applyIdleTransition } from '../types';
 import { newId } from '../lib/id';
 import {
   nextAgentStateFromSession,
+  normalizeCwd,
+  sessionDistroOf,
   startedInsideTab,
   type ClaudeSession as ClaudeSessionInfo,
 } from '../lib/claudeSessions';
+import type { ClaudeForkSource } from '../lib/claudeLaunch';
+import { claudeLocationFor, relocatedSpawn } from '../lib/claudeLocation';
 import type { PrInfo as PrInfoValue } from '../lib/prStatus';
 import { forceDisposeRuntime } from '../lib/terminalRegistry';
 export const CLOSED_TABS_MAX = 10;
@@ -222,16 +226,24 @@ function hasSamePrFields(tab: Tab, next: ReturnType<typeof prFields>): boolean {
  * 表示（状態ドット）は緩い cwd 一致で更新してよいが、resume の根拠にした瞬間
  * 「他所の会話を勝手に開く」という破壊的な結果になりうる。そこで採用してよいと
  * 判断できたタブ（applyClaudeSessions の adoptable）だけがこの値を受け取る。
+ *
+ * **場所（claudeSessionCwd / Distro）は、記録する ID がこのセッションのものであるときだけ
+ * 書き換える。** Claude タブは記録した ID を持ち続ける（claudeSessionIdFor）ので、
+ * cd した先で別の会話 S2 が採用されたときに場所だけ S2 のものへ書き換えると、
+ * 「ID は S1・場所は S2 のフォルダ」という食い違った記録になる。場所は手動タブの
+ * 再開とフォークで spawn 先にも使うため、ID と場所は必ず同じ会話のものにそろえる。
  */
 function adoptedClaudeFields(
   tab: Tab,
   session: ClaudeSessionInfo,
   opts: { now: number; relaunched: boolean },
 ): ClaudeRecordPatch {
+  const claudeSessionId = claudeSessionIdFor(tab, session, opts.relaunched);
+  const sameConversation = claudeSessionId === session.sessionId;
   return {
-    claudeSessionId: claudeSessionIdFor(tab, session, opts.relaunched),
-    claudeSessionCwd: session.cwd,
-    claudeSessionDistro: session.distro,
+    claudeSessionId,
+    claudeSessionCwd: sameConversation ? session.cwd : tab.claudeSessionCwd,
+    claudeSessionDistro: sameConversation ? session.distro : tab.claudeSessionDistro,
     claudeSessionLive: true,
     claudeSeenAt: nextSeenAt(tab, opts.now),
     // 別のセッションを採用したなら、切り離しの指定はもう関係ない
@@ -250,9 +262,11 @@ function adoptedClaudeFields(
  * canAdopt=false なので採用もされず、**死んだ S が live=true のまま温存される**。
  * その状態で再起動すると、ユーザーが自分で `/exit` した会話が復活してしまう。
  *
- * 記録済み S が生きていれば matchSessionsToTabs のステージ 1（ID 一致）で必ず
- * 結びつき adoptable になるので、「別のセッションに照合された」時点で
- * S はもう観測できていない、と判断してよい。
+ * 記録済み S が生きていれば、このタブの PTY で動いているならステージ 0（PTY 一致。
+ * 同じ PTY に候補が複数あっても記録した ID を優先する）で、PTY が分からなければ
+ * ステージ 1（ID 一致）で結びつき adoptable になる。別のタブの PTY で動いているなら
+ * それはそちらのタブの会話になっている。どちらにしても「このタブが別のセッションに
+ * 照合された」時点で、S はもうこのタブでは観測できていない、と判断してよい。
  */
 function staleRecordFields(tab: Tab, session: ClaudeSessionInfo): ClaudeRecordPatch | undefined {
   if (tab.claudeSessionId === undefined) return undefined;
@@ -264,10 +278,16 @@ function staleRecordFields(tab: Tab, session: ClaudeSessionInfo): ClaudeRecordPa
  * フォーク元に使う「いまこのタブで動いている会話」(Tab.claudeLiveSessionId)。
  *
  * - (この巡回で採用したあとの) 記録と同じ ID → その会話 (ID で結びついているので取り違えない)
- * - 採用してよい組 (1 対 1) で、かつタブを開いたあとに始まった claude → その会話。
- *   `/clear` や `/resume` で会話が切り替わっても claude のプロセスは同じなので開始時刻は
- *   変わらない。タブより前から動いていた外部の claude (VS Code など) はここで落ちる
+ * - 採用してよい組 (1 対 1) で、タブを開いたあとに始まり、かつ記録した場所と同じ場所で
+ *   動いている claude → その会話。`/clear` や `/resume` で会話が切り替わっても claude の
+ *   プロセスは同じなので開始時刻は変わらない。タブより前から動いていた外部の claude
+ *   (VS Code など) はここで落ちる
  * - それ以外 → null (claude は照合されているが、このタブの会話だと言い切れない)
+ *
+ * 場所を見るのは、フォーク (claudeLaunch.claudeForkSource) が会話ログを探す場所と
+ * 新しいタブの場所に、記録した claudeSessionCwd / Distro を使うため。Claude タブは
+ * 記録を発番した ID の場所のまま持つ (adoptedClaudeFields) ので、cd した先の会話の ID を
+ * ここで返すと、親フォルダの場所でフォークして食い違う。
  */
 function liveSessionIdFor(
   tab: Tab,
@@ -276,7 +296,20 @@ function liveSessionIdFor(
 ): string | null {
   if (session.sessionId === undefined) return null;
   if (session.sessionId === tab.claudeSessionId) return session.sessionId;
-  return canAdopt && startedInsideTab(tab, session) ? session.sessionId : null;
+  return canAdopt && startedInsideTab(tab, session) && isAtRecordedPlace(tab, session)
+    ? session.sessionId
+    : null;
+}
+
+/** セッションが、タブに記録した場所 (claudeSessionCwd / Distro) で動いているか。 */
+function isAtRecordedPlace(
+  tab: Pick<Tab, 'claudeSessionCwd' | 'claudeSessionDistro'>,
+  session: Pick<ClaudeSessionInfo, 'cwd' | 'distro'>,
+): boolean {
+  return (
+    normalizeCwd(session.cwd) === normalizeCwd(tab.claudeSessionCwd) &&
+    sessionDistroOf(session) === sessionDistroOf({ distro: tab.claudeSessionDistro })
+  );
 }
 
 /**
@@ -951,11 +984,12 @@ interface AppActions {
   /**
    * タブで動いている claude の会話をフォークし、元のタブの直後の新しいタブで開く。
    *
-   * 新しいタブは元と同じ場所・シェルで、Claude タブとして `fromSessionId` から
+   * 新しいタブは元と同じシェルで、Claude タブとして `source.sessionId` から
    * フォークする (Tab.claudeForkFrom)。フォーク先の ID は起動時に発番する。
-   * 元のタブが無ければ null。
+   * 場所はフォーク元の会話が動いていた場所 (`source.cwd` / `source.distro`)。
+   * 使えなければ元のタブの場所。元のタブが無ければ null。
    */
-  forkClaudeTab: (tabId: string, fromSessionId: string) => string | null;
+  forkClaudeTab: (tabId: string, source: ClaudeForkSource) => string | null;
 
   /**
    * フォーク先の会話ログが作られたと確かめられたタブの、フォーク待ちを解く。
@@ -1530,7 +1564,7 @@ export const useAppStore = create<Store>()(
     return inserted ? newTabId : null;
   },
 
-  forkClaudeTab: (tabId, fromSessionId) => {
+  forkClaudeTab: (tabId, source) => {
     if (!get().tabs[tabId]) return null;
     const newTabId = newId();
     let inserted = false;
@@ -1541,10 +1575,16 @@ export const useAppStore = create<Store>()(
       inserted = true;
       return stateWithTabBeside(state, src, {
         ...spawnConfigOf(src, newTabId),
+        // フォーク元の会話が動いていた場所に置く。手動タブでは cd した先の会話を
+        // フォークすることがあり、元のタブの場所で開くと会話ログが見つからないか、
+        // 親フォルダに対して会話が続いてしまう。記録は claude が書いたセッションファイル
+        // 由来なので、claudeLocationFor で同じ側か・パスの形を確かめ、使えなければ
+        // 元のタブの場所のまま（relocatedSpawn が何も差し替えない）にする
+        ...relocatedSpawn(src, claudeLocationFor(src, source)),
         userTitle: `${displayTitleOf(src)} (fork)`,
         // 自分で claude を打ったタブからでも、フォーク先は必ず claude で開く
         launchClaude: true,
-        claudeForkFrom: fromSessionId,
+        claudeForkFrom: source.sessionId,
         // 権限バイパスは Claude タブの設定だけを引き継ぐ。手動で打った claude に
         // バイパスが付いていたかはセッションに残らないので、推測で緩めない
         // (claudeLaunch.planClaudeLaunch の手動タブの resume と同じ方針)

@@ -12,6 +12,8 @@ use tauri::ipc::Channel;
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::claude_owner::{self, PTY_ID_ENV};
+
 // ─── デバッグログマクロ ───────────────────────────────────────────────────────
 // release ビルドで eprintln! がログに漏れないよう #[cfg(debug_assertions)] で囲む。
 // Phase 3 で telemetry 収集が必要になったら tracing クレートへの移行を検討する。
@@ -234,10 +236,26 @@ struct PtySessionArgs {
     watch_handle: JoinHandle<()>,
     flush_state: SharedFlushState,
     read_pause: ReadPause,
+    shell_pid: Option<u32>,
+    shell_start: Option<u64>,
+}
+
+/// 生きている PTY 1 つぶん。claude を起動したタブを突き止めるのに使う (claude_owner.rs)。
+#[derive(Debug, Clone)]
+pub struct LiveShell {
+    /// PTY の id (`pty_spawn` が返した id。シェルには `RACKER_PTY_ID` として渡している)
+    pub pty_id: String,
+    /// シェルの pid。取れなければ `None`。
+    pub shell_pid: Option<u32>,
+    /// シェルの開始時刻 (FILETIME)。Windows のみ。pid の使い回しとの取り違えを防ぐ。
+    pub shell_start: Option<u64>,
 }
 
 pub struct PtySession {
     pub id: String,
+    /// シェルの pid と開始時刻 (`LiveShell` 参照)
+    shell_pid: Option<u32>,
+    shell_start: Option<u64>,
     /// PTY の入力パイプ。**後始末で master より先に閉じる必要がある**ため Option。
     /// ConPTY は入力側が開いたままだと ClosePseudoConsole が返らない (reap 参照)。
     writer: Mutex<Option<Box<dyn Write + Send>>>,
@@ -265,6 +283,8 @@ impl PtySession {
     fn new(args: PtySessionArgs) -> Self {
         Self {
             id: args.id,
+            shell_pid: args.shell_pid,
+            shell_start: args.shell_start,
             writer: Mutex::new(Some(args.writer)),
             master: args.master,
             child: args.child,
@@ -539,11 +559,39 @@ fn apply_args_and_env(
     }
 }
 
+/// racker が必ず設定する env をコマンドへ適用する。**ユーザー env の適用後に呼ぶこと。**
+///
+/// ここで設定するものはユーザー env より優先する (上書きされると壊れるものだけを置く)。
+fn apply_racker_env(cmd: &mut CommandBuilder, pty_id: &str) {
+    // TERM / COLORTERM は env 適用後に強制上書きして xterm 互換性を保護する
+    // （ユーザーが env で上書きしても racker-terminal 側で正しい値に戻す）
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+
+    // claude を起動したタブを突き止めるための目印 (claude_owner.rs)。
+    // ユーザー env より後に置くのは、上書きされると別のタブの claude と取り違えるため。
+    // racker 自体が racker のタブから起動されて同名の変数を継承していても、ここで差し替わる。
+    cmd.env(PTY_ID_ENV, pty_id);
+
+    // WSL タブ対策: 上で設定した env は wsl.exe にしか効かず、distro の中には
+    // 伝播しない。WSLENV に列挙したものだけが Linux 側へ渡るので追記する。
+    // これが無いと WSL 内の Claude Code は FORCE_HYPERLINK を見られず、
+    // ハイパーリンク非対応と判定して画像・ファイル参照をプレーンテキストに落とす。
+    // 既存の WSLENV (親プロセス継承 / ユーザー env 由来) は保持する。
+    // FORCE_HYPERLINK=0 での無効化も、値ごと伝播するのでそのまま効く。
+    let wslenv = merge_wslenv(
+        cmd.get_env("WSLENV").and_then(|v| v.to_str()),
+        WSLENV_PASS_THROUGH,
+    );
+    cmd.env("WSLENV", wslenv);
+}
+
 /// WSL タブ (wsl.exe) の Linux 側へ引き継ぎたい変数。
 ///
 /// Windows 側で `cmd.env` に入れても、それは wsl.exe プロセスに効くだけで
 /// **distro の中には伝播しない**。WSLENV に名前を列挙したものだけが渡る。
-const WSLENV_PASS_THROUGH: &[&str] = &["FORCE_HYPERLINK", "COLORTERM"];
+/// `RACKER_PTY_ID` は、WSL の claude の起動元を `/proc/<pid>/environ` から読むのに使う。
+const WSLENV_PASS_THROUGH: &[&str] = &["FORCE_HYPERLINK", "COLORTERM", PTY_ID_ENV];
 
 /// 既存の WSLENV に、渡したい変数名を重複なく追記する純関数。
 ///
@@ -1061,22 +1109,10 @@ impl PtyManager {
 
         apply_args_and_env(&mut cmd, args, env);
 
-        // TERM / COLORTERM は env 適用後に強制上書きして xterm 互換性を保護する
-        // （ユーザーが env で上書きしても racker-terminal 側で正しい値に戻す）
-        cmd.env("TERM", "xterm-256color");
-        cmd.env("COLORTERM", "truecolor");
-
-        // WSL タブ対策: 上で設定した env は wsl.exe にしか効かず、distro の中には
-        // 伝播しない。WSLENV に列挙したものだけが Linux 側へ渡るので追記する。
-        // これが無いと WSL 内の Claude Code は FORCE_HYPERLINK を見られず、
-        // ハイパーリンク非対応と判定して画像・ファイル参照をプレーンテキストに落とす。
-        // 既存の WSLENV (親プロセス継承 / ユーザー env 由来) は保持する。
-        // FORCE_HYPERLINK=0 での無効化も、値ごと伝播するのでそのまま効く。
-        let wslenv = merge_wslenv(
-            cmd.get_env("WSLENV").and_then(|v| v.to_str()),
-            WSLENV_PASS_THROUGH,
-        );
-        cmd.env("WSLENV", wslenv);
+        // セッション id。目印としてシェルの env に渡すため、起動より前に決める。
+        let id = Uuid::new_v4().to_string();
+        dbg_log!("[pty] session id: {id}");
+        apply_racker_env(&mut cmd, &id);
 
         // プロセス起動
         let child = pair
@@ -1084,6 +1120,11 @@ impl PtyManager {
             .spawn_command(cmd)
             .map_err(|e| PtyError::Spawn(e.to_string()))?;
         dbg_log!("[pty] spawn_command ok");
+
+        // シェルを覚えておく。claude の親をたどって当たったシェルがどのタブのものか
+        // 決めるのに使う (claude_owner.rs)。開始時刻は pid の使い回しを見分けるため。
+        let shell_pid = child.process_id();
+        let shell_start = shell_pid.and_then(claude_owner::process_start_time);
 
         // slave は spawn 後に drop して close
         drop(pair.slave);
@@ -1119,10 +1160,10 @@ impl PtyManager {
         dbg_log!("[pty] child watcher thread started");
 
         // セッション生成
-        let id = Uuid::new_v4().to_string();
-        dbg_log!("[pty] session id: {id}");
         let session = Arc::new(PtySession::new(PtySessionArgs {
             id: id.clone(),
+            shell_pid,
+            shell_start,
             writer,
             master: master_shared,
             child: child_shared,
@@ -1163,6 +1204,23 @@ impl PtyManager {
             .ok_or_else(|| PtyError::SessionNotFound { id: id.to_string() })?;
         session.set_read_paused(paused);
         Ok(())
+    }
+
+    /// シェルが終了していない PTY の一覧。claude を起動したタブを突き止めるのに使う。
+    ///
+    /// シェルの終了は child watcher が `stop_flag` を立てて知らせる (kill 中のものも同じ)。
+    /// 終了したシェルの pid は別のプロセスに使い回されうるので、ここで外しておく。
+    pub fn live_shells(&self) -> Vec<LiveShell> {
+        self.sessions
+            .read()
+            .values()
+            .filter(|s| !s.stop_flag.load(Ordering::Relaxed))
+            .map(|s| LiveShell {
+                pty_id: s.id.clone(),
+                shell_pid: s.shell_pid,
+                shell_start: s.shell_start,
+            })
+            .collect()
     }
 
     pub fn kill(&self, id: &str) -> Result<(), PtyError> {
@@ -1249,11 +1307,11 @@ mod tests {
     fn wslenv_is_created_when_absent() {
         assert_eq!(
             merge_wslenv(None, WSLENV_PASS_THROUGH),
-            "FORCE_HYPERLINK:COLORTERM"
+            "FORCE_HYPERLINK:COLORTERM:RACKER_PTY_ID"
         );
         assert_eq!(
             merge_wslenv(Some(""), WSLENV_PASS_THROUGH),
-            "FORCE_HYPERLINK:COLORTERM"
+            "FORCE_HYPERLINK:COLORTERM:RACKER_PTY_ID"
         );
     }
 
@@ -1262,7 +1320,7 @@ mod tests {
         // ユーザーや親プロセスが設定した WSLENV は壊さず、後ろに追記する
         assert_eq!(
             merge_wslenv(Some("MY_PATH/p:OTHER"), WSLENV_PASS_THROUGH),
-            "MY_PATH/p:OTHER:FORCE_HYPERLINK:COLORTERM"
+            "MY_PATH/p:OTHER:FORCE_HYPERLINK:COLORTERM:RACKER_PTY_ID"
         );
     }
 
@@ -1270,9 +1328,34 @@ mod tests {
     fn wslenv_does_not_duplicate_existing_vars() {
         // フラグ付きで既に列挙されている場合も重複させない (フラグは保持)
         assert_eq!(
-            merge_wslenv(Some("FORCE_HYPERLINK/u:COLORTERM"), WSLENV_PASS_THROUGH),
-            "FORCE_HYPERLINK/u:COLORTERM"
+            merge_wslenv(
+                Some("FORCE_HYPERLINK/u:COLORTERM:RACKER_PTY_ID"),
+                WSLENV_PASS_THROUGH
+            ),
+            "FORCE_HYPERLINK/u:COLORTERM:RACKER_PTY_ID"
         );
+    }
+
+    #[test]
+    fn racker_env_sets_the_pty_id_over_user_env() {
+        // ユーザー env に同名の変数があっても、目印は必ず racker の値になる
+        let mut cmd = CommandBuilder::new("sh");
+        let env = HashMap::from([(PTY_ID_ENV.to_string(), "forged".to_string())]);
+        apply_args_and_env(&mut cmd, None, Some(env));
+        apply_racker_env(&mut cmd, "pty-123");
+
+        assert_eq!(
+            cmd.get_env(PTY_ID_ENV).and_then(|v| v.to_str()),
+            Some("pty-123")
+        );
+        // WSL の中へも渡るよう WSLENV に列挙されている
+        let wslenv = cmd.get_env("WSLENV").and_then(|v| v.to_str()).unwrap();
+        assert!(wslenv.split(':').any(|e| e == PTY_ID_ENV), "{wslenv}");
+    }
+
+    #[test]
+    fn live_shells_is_empty_without_sessions() {
+        assert!(PtyManager::default().live_shells().is_empty());
     }
 
     #[test]
@@ -1790,6 +1873,49 @@ mod pty_integration_tests {
              後始末が呼び出し元をブロックしている疑いがある"
         );
 
+        settle();
+    }
+
+    /// シェルに目印 (`RACKER_PTY_ID`) が渡り、生きている間は `live_shells` に載ること。
+    /// claude の起動元を突き止める仕組み (claude_owner.rs) の前提。
+    #[test]
+    fn shell_gets_the_pty_id_and_is_listed_while_alive() {
+        let (channel, rx) = probe_channel();
+        let _guard = pty_test_guard();
+        let mgr = PtyManager::default();
+
+        let id = mgr
+            .spawn(Some(test_shell()), None, None, 80, 24, None, channel)
+            .expect("spawn できること");
+
+        let shells = mgr.live_shells();
+        let me = shells
+            .iter()
+            .find(|s| s.pty_id == id)
+            .expect("載っていること");
+        assert!(me.shell_pid.is_some());
+        if cfg!(windows) {
+            assert!(
+                me.shell_start.is_some(),
+                "Windows ではシェルの開始時刻を控える"
+            );
+        }
+
+        answer_dsr(&mgr, &id);
+        let echo = if cfg!(windows) {
+            "echo marker=%RACKER_PTY_ID%\r\n"
+        } else {
+            "echo marker=$RACKER_PTY_ID\r\n"
+        };
+        mgr.write(&id, echo).expect("write できること");
+        let (found, seen) = wait_for(&rx, &format!("marker={id}"), 30);
+        assert!(
+            found,
+            "シェルに RACKER_PTY_ID が渡っていない。受信内容: {seen}"
+        );
+
+        mgr.kill(&id).expect("kill できること");
+        assert!(mgr.live_shells().iter().all(|s| s.pty_id != id));
         settle();
     }
 

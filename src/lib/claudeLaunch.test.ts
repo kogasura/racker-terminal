@@ -132,7 +132,8 @@ describe('planClaudeLaunch — 手動起動タブの復元', () => {
       { now: NOW },
     );
     expect(plan).toEqual({
-      kind: 'resume', sessionId: SESS, bypass: false, cwd: 'C:\\dev\\racker-terminal',
+      kind: 'resume', sessionId: SESS, bypass: false,
+      location: { kind: 'windows', cwd: 'C:\\dev\\racker-terminal' },
     });
   });
 
@@ -325,48 +326,28 @@ describe('planClaudeLaunch — 手動タブを claude が動いていた場所�
 
   it('WSL: cd した先の記録で、distro が一致すれば、その場所 (Linux パス) で resume する', () => {
     expect(planClaudeLaunch(wslTab(), { now: NOW })).toEqual({
-      kind: 'resume', sessionId: SESS, bypass: false, cwd: '/home/u/p/sub',
+      kind: 'resume', sessionId: SESS, bypass: false, location: { kind: 'wsl', dir: '/home/u/p/sub' },
     });
   });
 
-  it('WSL: distro が違えば、場所も使えず階層も一致しないので none', () => {
-    expect(planClaudeLaunch(wslTab({ claudeSessionDistro: 'Debian' }), { now: NOW })).toEqual({
-      kind: 'none',
-    });
-  });
-
-  it('WSL: -d の無いタブに Windows の記録は使わない', () => {
-    const plan = planClaudeLaunch(
+  // 場所を使えない理由ごとの判定は claudeLocation.test.ts で確かめている。
+  // ここでは「場所が使えず、cwdMatches も通らなければ none」という経路を確かめる。
+  it.each<[string, ClaudeLaunchTab]>([
+    ['WSL: distro が違う', wslTab({ claudeSessionDistro: 'Debian' })],
+    [
+      'WSL: -d の無いタブに Windows の記録',
       wslTab({ args: ['--cd', '/home/u/p'], claudeSessionCwd: 'C:\\dev', claudeSessionDistro: undefined }),
-      { now: NOW },
-    );
-    expect(plan).toEqual({ kind: 'none' });
-  });
-
-  it('WSL: 相対パス・制御文字を含む記録は使わない', () => {
-    expect(planClaudeLaunch(wslTab({ claudeSessionCwd: 'home/u/p/sub' }), { now: NOW })).toEqual({
-      kind: 'none',
-    });
-    expect(planClaudeLaunch(wslTab({ claudeSessionCwd: '/home/u/p/sub\nrm' }), { now: NOW })).toEqual({
-      kind: 'none',
-    });
-  });
-
-  it('Windows: タブに Linux の記録があっても使わない', () => {
-    const plan = planClaudeLaunch(
+    ],
+    ['WSL: 相対パスの記録', wslTab({ claudeSessionCwd: 'home/u/p/sub' })],
+    ['WSL: 制御文字を含む記録', wslTab({ claudeSessionCwd: '/home/u/p/sub\nrm' })],
+    [
+      'Windows: タブに Linux の記録',
       manualTab({ shell: 'nu', claudeSessionCwd: '/home/u/p', claudeSessionDistro: 'Ubuntu-22.04' }),
-      { now: NOW },
-    );
-    expect(plan).toEqual({ kind: 'none' });
-  });
-
-  it('Windows: 相対パス・制御文字を含む記録は使わない', () => {
-    expect(planClaudeLaunch(manualTab({ claudeSessionCwd: 'dev\\other' }), { now: NOW })).toEqual({
-      kind: 'none',
-    });
-    expect(
-      planClaudeLaunch(manualTab({ claudeSessionCwd: 'C:\\dev\\x\u0007' }), { now: NOW }),
-    ).toEqual({ kind: 'none' });
+    ],
+    ['Windows: 相対パスの記録', manualTab({ claudeSessionCwd: 'dev\\other' })],
+    ['Windows: 制御文字を含む記録', manualTab({ claudeSessionCwd: 'C:\\dev\\x\u0007' })],
+  ])('%s は、場所も使えず階層も一致しないので none', (_label, tab) => {
+    expect(planClaudeLaunch(tab, { now: NOW })).toEqual({ kind: 'none' });
   });
 
   it('場所が使えても、live=false・鮮度切れなら従来どおり none', () => {
@@ -387,7 +368,7 @@ describe('planClaudeLaunch — 手動タブを claude が動いていた場所�
     expect(plan).toEqual({ kind: 'resume', sessionId: SESS, bypass: false });
   });
 
-  it('Claude タブの resume と fork は、記録した場所が違っても場所を移さない (cwd キーが無い)', () => {
+  it('Claude タブの resume と fork は、記録した場所が違っても場所を移さない (location キーが無い)', () => {
     const claudeTab = {
       launchClaude: true,
       shell: 'wsl.exe',
@@ -399,10 +380,10 @@ describe('planClaudeLaunch — 手動タブを claude が動いていた場所�
     };
     const resume = planClaudeLaunch({ ...claudeTab, claudeSessionId: ISSUED }, { now: NOW });
     expect(resume).toEqual({ kind: 'resume', sessionId: ISSUED, bypass: false });
-    expect(resume).not.toHaveProperty('cwd');
+    expect(resume).not.toHaveProperty('location');
 
     const fork = planClaudeLaunch({ ...claudeTab, claudeForkFrom: SESS }, { now: NOW });
     expect(fork.kind).toBe('fork');
-    expect(fork).not.toHaveProperty('cwd');
+    expect(fork).not.toHaveProperty('location');
   });
 });

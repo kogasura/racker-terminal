@@ -55,7 +55,7 @@ export function claudeLocationFor(
   const path = rec.cwd;
   // 型で判定するのは、Rust の None が null として紛れ込んでも落ちないようにするため
   if (typeof path !== 'string' || CONTROL_CHARS.test(path)) return null;
-  if (!distroMatches({ id: '', shell: tab.shell, args: tab.args, cwd: tab.cwd }, rec)) return null;
+  if (!distroMatches(tab, rec)) return null;
 
   if (isWslShell(tab.shell)) {
     return path.startsWith('/') ? { kind: 'wsl', dir: path } : null;
@@ -91,13 +91,16 @@ export function withWslCd(args: readonly string[] | undefined, dir: string): str
  * - Windows: cwd だけを差し替える
  * - WSL: args の `--cd` だけを差し替える。**cwd は必ず undefined のまま**
  *   （Linux パスを spawn の cwd に入れると、Windows 側で存在しないフォルダとして失敗する）
+ * - null（場所を使えない・移さない）: 何も差し替えない（`{}`）。claudeLocationFor の
+ *   結果をそのまま渡せるようにしている
  *
  * タブに永続化している cwd / args は書き換えない。呼び出し側はその回の起動
  * （またはフォークで作る新しいタブ）にだけ使う。
  */
 export function relocatedSpawn(
   tab: Pick<Tab, 'args'>,
-  loc: ClaudeLocation,
+  loc: ClaudeLocation | null,
 ): { cwd?: string; args?: string[] } {
+  if (loc === null) return {};
   return loc.kind === 'windows' ? { cwd: loc.cwd } : { args: withWslCd(tab.args, loc.dir) };
 }

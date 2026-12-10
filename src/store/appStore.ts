@@ -6,6 +6,7 @@ import { newId } from '../lib/id';
 import {
   nextAgentStateFromSession,
   normalizeCwd,
+  sessionDistroOf,
   startedInsideTab,
   type ClaudeSession as ClaudeSessionInfo,
 } from '../lib/claudeSessions';
@@ -300,11 +301,6 @@ function liveSessionIdFor(
     : null;
 }
 
-/** distro の比較用。null（Rust の None）と空文字は Windows 側と同じ undefined にそろえる。 */
-function distroKey(distro: string | null | undefined): string | undefined {
-  return typeof distro === 'string' && distro.length > 0 ? distro : undefined;
-}
-
 /** セッションが、タブに記録した場所 (claudeSessionCwd / Distro) で動いているか。 */
 function isAtRecordedPlace(
   tab: Pick<Tab, 'claudeSessionCwd' | 'claudeSessionDistro'>,
@@ -312,7 +308,7 @@ function isAtRecordedPlace(
 ): boolean {
   return (
     normalizeCwd(session.cwd) === normalizeCwd(tab.claudeSessionCwd) &&
-    distroKey(session.distro) === distroKey(tab.claudeSessionDistro)
+    sessionDistroOf(session) === sessionDistroOf({ distro: tab.claudeSessionDistro })
   );
 }
 
@@ -567,19 +563,6 @@ function spawnConfigOf(src: Tab, newTabId: string): Tab {
     themeId: src.themeId,
     status: 'spawning',
   };
-}
-
-/**
- * フォークで開く新しいタブの場所。フォーク元の会話が動いていた場所に置く。
- *
- * 手動タブでは、cd した先で動いていた会話をフォークすることがある。元のタブの場所で
- * 開くと、claude は会話ログを見つけられないか、親フォルダに対して会話を続けてしまう。
- * 記録は claude が書いたセッションファイル由来なので、claudeLocationFor で同じ側か・
- * パスの形を確かめてから使い、使えなければ元のタブの場所のまま（差し替えない）にする。
- */
-function forkPlaceOf(src: Tab, source: ClaudeForkSource): { cwd?: string; args?: string[] } {
-  const loc = claudeLocationFor(src, source);
-  return loc === null ? {} : relocatedSpawn(src, loc);
 }
 
 /**
@@ -1592,7 +1575,12 @@ export const useAppStore = create<Store>()(
       inserted = true;
       return stateWithTabBeside(state, src, {
         ...spawnConfigOf(src, newTabId),
-        ...forkPlaceOf(src, source),
+        // フォーク元の会話が動いていた場所に置く。手動タブでは cd した先の会話を
+        // フォークすることがあり、元のタブの場所で開くと会話ログが見つからないか、
+        // 親フォルダに対して会話が続いてしまう。記録は claude が書いたセッションファイル
+        // 由来なので、claudeLocationFor で同じ側か・パスの形を確かめ、使えなければ
+        // 元のタブの場所のまま（relocatedSpawn が何も差し替えない）にする
+        ...relocatedSpawn(src, claudeLocationFor(src, source)),
         userTitle: `${displayTitleOf(src)} (fork)`,
         // 自分で claude を打ったタブからでも、フォーク先は必ず claude で開く
         launchClaude: true,

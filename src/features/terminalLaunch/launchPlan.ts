@@ -143,12 +143,11 @@ function claudeCommandFor(
 /**
  * 手動起動タブを、claude が動いていた場所へ移して再開するときの場所。移さないなら null。
  *
- * plan の cwd は claudeLaunch が claudeLocation.claudeLocationFor で確かめた値なので、
- * どちらの側のパスかはタブのシェルで決まる（WSL タブなら Linux パス）。
+ * plan の location は claudeLaunch が claudeLocation.claudeLocationFor で確かめた値を
+ * kind ごと持っているので、そのまま返す（ここでタブのシェルから側を判定し直さない）。
  */
-function relocationOf(tab: Tab, plan: ClaudeLaunchPlan): ClaudeLocation | null {
-  if (plan.kind !== 'resume' || plan.cwd === undefined) return null;
-  return isWslShell(tab.shell) ? { kind: 'wsl', dir: plan.cwd } : { kind: 'windows', cwd: plan.cwd };
+function relocationOf(plan: ClaudeLaunchPlan): ClaudeLocation | null {
+  return plan.kind === 'resume' ? plan.location ?? null : null;
 }
 
 /**
@@ -161,7 +160,7 @@ function relocationOf(tab: Tab, plan: ClaudeLaunchPlan): ClaudeLocation | null {
  *    返す（起動が即時で確実に届くため）。WSL の Claude タブ・起動しないタブは undefined。
  *  - cwd: その回の spawn の cwd を差し替えるときだけ入る。手動起動タブを、claude が動いていた
  *    Windows のフォルダで再開するとき。WSL では常に undefined（Linux パスを spawn の cwd に
- *    入れない。場所は `--cd` で渡す）。呼び出し側は `launch.cwd ?? tab.cwd` で使い、
+ *    入れない。場所は `--cd` で渡す）。呼び出し側は `cwd ?? tab.cwd` で使い、
  *    永続化している tab.cwd / tab.args は書き換えない。
  *
  * **何を起動するかの判断は持たない**。判定は claudeLaunch.planClaudeLaunch に切り出してあり、
@@ -187,8 +186,7 @@ export function computeClaudeLaunch(
   if (plan.kind === 'none') return noLaunch;
 
   const claudeCmd = claudeCommandFor(tabId, tab, plan);
-  const loc = relocationOf(tab, plan);
-  const spawnAt = loc === null ? {} : relocatedSpawn({ args: baseArgs }, loc);
+  const spawnAt = relocatedSpawn({ args: baseArgs }, relocationOf(plan));
 
   // WSL は「直接 exec 方式」(タイプ送信しない)。それ以外 (Windows ネイティブ nu/pwsh 等) は
   // 従来通りシェルへタイプ送信する (起動が即時で確実に届くため)。

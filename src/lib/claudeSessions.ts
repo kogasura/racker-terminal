@@ -301,7 +301,7 @@ export function matchesHomeRelative(cd: string, sessionCwd: string): boolean {
  * `-d` を書いていない既定 distro のタブは undefined になるが、
  * そちらは cwdMatches が shell と組み合わせて Windows セッションと区別する。
  */
-export function tabDistro(tab: TabForMatch): string | undefined {
+export function tabDistro(tab: Pick<TabForMatch, 'args' | 'shell'>): string | undefined {
   const distro = parseWslArgs(tab.args).distro;
   return distro.length > 0 ? distro : undefined;
 }
@@ -314,8 +314,10 @@ export function tabDistro(tab: TabForMatch): string | undefined {
  * undefined だけを弾くと null が素通しされて `.length` で毎回落ちる。
  * ここは Windows で claude を使っている限り必ず通る経路なので、
  * 落ちるとセッション追跡が丸ごと死ぬ。
+ *
+ * タブに記録した distro と比べるとき（appStore）も同じ規則でそろえるので export している。
  */
-function sessionDistroOf(session: Pick<ClaudeSession, 'distro'>): string | undefined {
+export function sessionDistroOf(session: Pick<ClaudeSession, 'distro'>): string | undefined {
   const distro = session.distro;
   return typeof distro === 'string' && distro.length > 0 ? distro : undefined;
 }
@@ -328,7 +330,10 @@ function sessionDistroOf(session: Pick<ClaudeSession, 'distro'>): string | undef
  *
  * 記録した場所で claude を再開するときの「同じ側か」の判定にも使うので export している。
  */
-export function distroMatches(tab: TabForMatch, session: Pick<ClaudeSession, 'distro'>): boolean {
+export function distroMatches(
+  tab: Pick<TabForMatch, 'args' | 'shell'>,
+  session: Pick<ClaudeSession, 'distro'>,
+): boolean {
   const tabSide = tabDistro(tab);
   const sessionSide = sessionDistroOf(session);
   if (tabSide !== undefined || sessionSide !== undefined) return tabSide === sessionSide;
@@ -408,13 +413,23 @@ function pickPtyCandidate(
  * Rust がプロセスの親子関係（WSL は環境変数 `RACKER_PTY_ID` も）から突き止めた結果なので、
  * cd した先で起動した claude も、同じフォルダにタブが何枚あっても取り違えない。
  * ptyId が片方でも無いものはここでは結びつけない（従来のステージ 1・2 に任せる）。
+ *
+ * **タブとセッションが同じ側（distroMatches）であることも条件にする。** Windows タブの
+ * シェルは WSLENV 経由で `RACKER_PTY_ID` を WSL へ渡すので、そのタブで `wsl` と打って
+ * 起動した WSL の claude も Windows タブの ptyId を持って届く（逆向きの interop も同様）。
+ * これを結びつけると、Windows タブに Linux の場所が記録され、再開・フォークが
+ * 側の違う場所で失敗し続ける。WSL セッションは 5 tick に 1 回しか見えないので、
+ * 状態ドットもばたつく。側の違うセッションは ptyId を持つのでステージ 2 の対象にも
+ * ならず、どのタブにも結びつかない。
  */
 function matchByPty(sessions: ClaudeSession[], tabs: TabForMatch[]): Map<string, ClaudeSession> {
   const result = new Map<string, ClaudeSession>();
   for (const tab of tabs) {
     const ptyId = ptyIdOf(tab);
     if (ptyId === undefined) continue;
-    const candidates = sessions.filter((s) => ptyIdOf(s) === ptyId && isInteractive(s));
+    const candidates = sessions.filter(
+      (s) => ptyIdOf(s) === ptyId && isInteractive(s) && distroMatches(tab, s),
+    );
     const hit = pickPtyCandidate(tab, candidates);
     if (hit !== undefined) result.set(tab.id, hit);
   }
@@ -453,7 +468,9 @@ function matchById(
  *
  * **ptyId を持つセッションは、ステージ 0 で確定しなかったものも含めて対象にしない。**
  * 起動した PTY が分かっている以上、別のタブを cwd で掴ませる理由が無い
- * （同じ PTY の `claude -p`、閉じたタブの claude などを他のタブが拾わないため）。
+ * （同じ PTY の `claude -p`、PTY の id がまだタブに反映されていない間、別の側のタブの
+ * PTY から起動した claude などを他のタブが拾わないため）。
+ * 閉じたタブの claude は Rust が ptyId を返さないので、従来どおり cwd 照合になる。
  */
 function matchByCwd(
   sessions: ClaudeSession[],
@@ -548,10 +565,17 @@ function isExclusivePair(
  *
  * claude を起動した PTY がタブの PTY だと確かめられているので、
  * ID 一致と同じく取り違えようがない。よって採用条件を課す必要が無い。
+ * 側の条件（distroMatches）は matchByPty と同じにそろえる。ステージ 0 以外の経路で
+ * matches に入った側違いの組を、PTY の一致を理由に無条件で採用しないため。
  */
 function isPtyBound(tab: TabForMatch, session: ClaudeSession | undefined): boolean {
   const ptyId = ptyIdOf(tab);
-  return session !== undefined && ptyId !== undefined && ptyIdOf(session) === ptyId;
+  return (
+    session !== undefined &&
+    ptyId !== undefined &&
+    ptyIdOf(session) === ptyId &&
+    distroMatches(tab, session)
+  );
 }
 
 /** その組が無条件で採用してよいもの（ステージ 0 か 1 で確定した組）か。 */
@@ -638,7 +662,15 @@ export function coveredTabIds(tabs: TabForMatch[], polledDistros: readonly strin
 /** relaunchedSessionCandidates が見るタブ情報。 */
 export type RelaunchTab = Pick<
   Tab,
-  'id' | 'launchClaude' | 'claudeSessionId' | 'claudeSessionCwd' | 'claudeSessionDistro' | 'liveSince'
+  | 'id'
+  | 'launchClaude'
+  | 'claudeSessionId'
+  | 'claudeSessionCwd'
+  | 'claudeSessionDistro'
+  | 'liveSince'
+  | 'cwd'
+  | 'args'
+  | 'shell'
 >;
 
 /** 「記録した ID の会話ログが無ければ乗り換える」候補。 */
@@ -686,6 +718,10 @@ export function startedInsideTab(
  *    このタブで動いていれば、ステージ 0 の PTY 一致かステージ 1 の ID 一致で結びつく）
  * 3. その組が adoptable（同じフォルダにセッション 1 件・タブ 1 枚の 1 対 1）
  * 4. そのセッションが、このタブの PTY が起動したあとに始まった（startedInsideTab）
+ * 5. そのセッションがタブの場所で動いている（cwdMatches）。Claude タブの再開は場所を
+ *    移さない（claudeLaunch.planClaudeTabLaunch）ので、cd した先の会話に乗り換えると、
+ *    次の再起動でその会話をタブの場所（別のフォルダ）で続けてしまう。PTY の一致（ステージ 0）
+ *    では cd 先の会話も adoptable になるため、ここで場所を確かめる
  *
  * 残る「記録した ID の会話ログが存在しない」は呼び出し側が確かめる
  * (relaunchedSessionTabs)。ログが残っている会話は `--resume` で戻れるので、
@@ -710,7 +746,7 @@ export function relaunchedSessionCandidates(
   return result;
 }
 
-/** relaunchedSessionCandidates の条件 1〜4 をすべて満たすか。 */
+/** relaunchedSessionCandidates の条件 1〜5 をすべて満たすか。 */
 function isRelaunchCandidate(
   tab: RelaunchTab,
   session: ClaudeSession,
@@ -722,7 +758,8 @@ function isRelaunchCandidate(
     session.sessionId !== undefined &&
     session.sessionId !== tab.claudeSessionId &&
     adoptable.has(tab.id) &&
-    startedInsideTab(tab, session)
+    startedInsideTab(tab, session) &&
+    cwdMatches(tab, session)
   );
 }
 

@@ -303,12 +303,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_kind() {
-        let s: ClaudeSession = serde_json::from_str(FULL).unwrap();
-        assert_eq!(s.kind.as_deref(), Some("interactive"));
-    }
-
-    #[test]
     fn reads_proc_start_as_string_or_number() {
         // Windows の claude は FILETIME を文字列で書く。数値で書かれても読めること
         let s: ClaudeSession =

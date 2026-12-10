@@ -110,4 +110,8 @@ describe('relocatedSpawn', () => {
     expect(out.args).toEqual(['-d', 'U', '--cd', '/home/u/p/sub']);
     expect(out.cwd).toBeUndefined();
   });
+
+  it('場所が無い (null) なら何も差し替えない', () => {
+    expect(relocatedSpawn({ args: ['-l'] }, null)).toEqual({});
+  });
 });

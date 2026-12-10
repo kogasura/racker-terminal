@@ -291,12 +291,11 @@ export const TerminalPane = memo(function TerminalPane({
       // Windows ネイティブ等は bootstrap をシェルへタイプ送信する（computeClaudeLaunch 参照）。
       // 手動で起動した claude を cd 先で再開するときだけ、その回の cwd が差し替わる
       // (tab.cwd は書き換えない)。
-      const launch = computeClaudeLaunch(tabId, tab.args);
-      const { args: launchArgs, bootstrap } = launch;
+      const { args: launchArgs, bootstrap, cwd: launchCwd } = computeClaudeLaunch(tabId, tab.args);
       runtime.startSpawn(
         {
           shell: tab.shell,
-          cwd: launch.cwd ?? tab.cwd,
+          cwd: launchCwd ?? tab.cwd,
           args: launchArgs,
           env: tab.env,
           cols: Math.max(1, runtime.term.cols || 80),
@@ -412,13 +411,12 @@ export const TerminalPane = memo(function TerminalPane({
     setTabStatus(tabId, 'spawning');
     // 2. xterm を維持して PTY のみ差し替え（scrollback 保全）
     //    Claude タブは computeClaudeLaunch で WSL=直接 exec / 非 WSL=タイプ送信を切り替える。
-    const launch = computeClaudeLaunch(tabId, tab.args);
-    const { args: launchArgs, bootstrap } = launch;
+    const { args: launchArgs, bootstrap, cwd: launchCwd } = computeClaudeLaunch(tabId, tab.args);
     recyclePty(
       tabId,
       {
         shell: tab.shell,
-        cwd: launch.cwd ?? tab.cwd,
+        cwd: launchCwd ?? tab.cwd,
         args: launchArgs,
         env: tab.env,
         cols: Math.max(1, runtime.term.cols || 80),

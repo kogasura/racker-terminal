@@ -1,5 +1,5 @@
 import type { Tab } from '../types';
-import { claudeLocationFor } from './claudeLocation';
+import { claudeLocationFor, type ClaudeLocation } from './claudeLocation';
 import { cwdMatches, isSessionId, tabDistro, type TabForMatch } from './claudeSessions';
 import { isWslShell } from './profileTemplates';
 
@@ -25,12 +25,12 @@ export type ClaudeLaunchPlan =
   /**
    * 既存の会話を再開する。**ここから新規発番は絶対に起きない**。
    *
-   * `cwd` は、手動起動タブで **claude が動いていた場所へ移して再開するときだけ** 入る
-   * （タブの場所で再開するときはキーごと無い）。WSL タブなら `--cd` に渡す Linux パス、
-   * それ以外は spawn の cwd に入れる Windows パス。claudeLocation.claudeLocationFor で
-   * 同じ側か・パスの形を確かめた値しか入らない。
+   * `location` は、手動起動タブで **claude が動いていた場所へ移して再開するときだけ** 入る
+   * （タブの場所で再開するときはキーごと無い）。claudeLocation.claudeLocationFor が
+   * 同じ側か・パスの形を確かめて返した値をそのまま持つ。どちらの側のパスかを
+   * kind ごと渡すので、起動側でタブのシェルから判定し直さない。
    */
-  | { kind: 'resume'; sessionId: string; bypass: boolean; cwd?: string }
+  | { kind: 'resume'; sessionId: string; bypass: boolean; location?: ClaudeLocation }
   /**
    * 別の会話からフォークして始める (`--resume <from> --fork-session --session-id <id>`)。
    * `sessionId` が無ければフォーク先の ID の発番と保存は呼び出し側の責務
@@ -110,7 +110,7 @@ function tabForCwdCheck(tab: ClaudeLaunchTab): TabForMatch {
 function manualResumeLocation(
   tab: ClaudeLaunchTab,
   opts: { now: number; maxAgeMs?: number },
-): { cwd?: string } | null {
+): { location?: ClaudeLocation } | null {
   if (tab.claudeSessionLive !== true) return null;
 
   const seenAt = tab.claudeSeenAt;
@@ -120,9 +120,8 @@ function manualResumeLocation(
   const rec = { cwd: tab.claudeSessionCwd, distro: tab.claudeSessionDistro };
   if (cwdMatches(tabForCwdCheck(tab), rec)) return {};
 
-  const loc = claudeLocationFor(tab, rec);
-  if (loc === null) return null;
-  return { cwd: loc.kind === 'windows' ? loc.cwd : loc.dir };
+  const location = claudeLocationFor(tab, rec);
+  return location === null ? null : { location };
 }
 
 /** Claude タブ (launchClaude=true) の起動方法。planClaudeLaunch の表の上 3 行。 */
@@ -210,7 +209,7 @@ export function claudeForkSource(
  * | それ以外 | claudeSessionLive !== true | none（自分で /exit した） |
  * | それ以外 | claudeSeenAt が maxAgeMs 超 / 未設定 | none |
  * | それ以外 | 記録した階層と一致 | resume（bypass = false。タブの場所で） |
- * | それ以外 | 階層は違うが、記録した場所が使える | resume（bypass = false。cwd = 記録した場所） |
+ * | それ以外 | 階層は違うが、記録した場所が使える | resume（bypass = false。location = 記録した場所） |
  * | それ以外 | 階層が違い、記録した場所も使えない | none |
  *
  * 手動タブの resume に bypass を付けないのは、ユーザーが
@@ -240,6 +239,6 @@ export function planClaudeLaunch(
   if (!isSessionId(sessionId)) return { kind: 'none' };
   const where = manualResumeLocation(tab, opts);
   if (where === null) return { kind: 'none' };
-  // 場所を移さないときは cwd をキーごと入れない (`{ cwd: undefined }` にしない)
+  // 場所を移さないときは location をキーごと入れない (`{ location: undefined }` にしない)
   return { kind: 'resume', sessionId, bypass: false, ...where };
 }

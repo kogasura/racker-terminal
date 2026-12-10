@@ -3914,27 +3914,22 @@ describe('会話のフォーク (forkClaudeTab / confirmClaudeFork / claudeLiveS
     expect(s.tabs[src].cwd).toBe('C:\\dev\\app');
   });
 
+  const WSL_SRC = { shell: 'wsl.exe', args: ['-d', 'Ubuntu', '--cd', '/home/me/app'], cwd: 'C:\\Users\\me' };
+  const WIN_SRC = { shell: 'nu', args: undefined, cwd: 'C:\\dev\\app' };
   it.each([
-    ['distro が違う', { cwd: '/home/me/app/sub', distro: 'Debian' }],
-    ['WSL タブに Windows の場所', { cwd: 'C:\\dev\\app', distro: 'Ubuntu' }],
-    ['相対パス', { cwd: 'sub', distro: 'Ubuntu' }],
-    ['場所が分からない', { distro: 'Ubuntu' }],
-  ])('フォーク元の場所が使えなければ、元のタブの場所で開く (%s)', (_label, place) => {
-    const { src } = sourceTab({ shell: 'wsl.exe', args: ['-d', 'Ubuntu', '--cd', '/home/me/app'], cwd: 'C:\\Users\\me' });
+    ['WSL: distro が違う', WSL_SRC, { cwd: '/home/me/app/sub', distro: 'Debian' }],
+    ['WSL: WSL タブに Windows の場所', WSL_SRC, { cwd: 'C:\\dev\\app', distro: 'Ubuntu' }],
+    ['WSL: 相対パス', WSL_SRC, { cwd: 'sub', distro: 'Ubuntu' }],
+    ['WSL: 場所が分からない', WSL_SRC, { distro: 'Ubuntu' }],
+    ['Windows: Linux の場所', WIN_SRC, { cwd: '/home/me/app' }],
+  ])('フォーク元の場所が使えなければ、元のタブの場所で開く (%s)', (_label, srcOpts, place) => {
+    const { src } = sourceTab(srcOpts);
 
     const forkId = useAppStore.getState().forkClaudeTab(src, { sessionId: FROM, ...place })!;
 
     const tab = useAppStore.getState().tabs[forkId];
-    expect(tab.args).toEqual(['-d', 'Ubuntu', '--cd', '/home/me/app']);
-    expect(tab.cwd).toBe('C:\\Users\\me');
-  });
-
-  it('フォーク元の場所が使えなければ、Windows のタブも元の場所で開く (Linux の場所)', () => {
-    const { src } = sourceTab({ shell: 'nu', cwd: 'C:\\dev\\app' });
-
-    const forkId = useAppStore.getState().forkClaudeTab(src, { sessionId: FROM, cwd: '/home/me/app' })!;
-
-    expect(useAppStore.getState().tabs[forkId].cwd).toBe('C:\\dev\\app');
+    expect(tab.args).toEqual(srcOpts.args);
+    expect(tab.cwd).toBe(srcOpts.cwd);
   });
 
   it('claudeLiveSessionId が変わらない巡回ではタブを書き換えない (再レンダーを増やさない)', () => {

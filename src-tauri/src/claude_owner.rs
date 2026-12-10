@@ -282,10 +282,6 @@ fn read_wsl_environ(distro: &str, pid: u32) -> Option<Vec<u8>> {
     fs::read(wsl_proc_path(distro, pid, "environ")).ok()
 }
 
-fn is_live_pty(shells: &[LiveShell], id: &str) -> bool {
-    shells.iter().any(|s| s.pty_id == id)
-}
-
 fn wsl_owner(key: &CacheKey, shells: &[LiveShell]) -> Option<String> {
     let (distro, pid, proc_start) = key;
     let cached = WSL_VERDICTS.lock().get(key).cloned();
@@ -296,28 +292,13 @@ fn wsl_owner(key: &CacheKey, shells: &[LiveShell]) -> Option<String> {
         cached.as_ref(),
         |p| read_wsl_stat(distro, p),
         || read_wsl_environ(distro, *pid),
-        |id| is_live_pty(shells, id),
+        |id| shells.iter().any(|s| s.pty_id == id),
     )?;
     WSL_VERDICTS.lock().insert(key.clone(), verdict.clone());
     match verdict {
         Verdict::Owner(id) => Some(id),
         Verdict::NotOurs => None,
     }
-}
-
-fn windows_owner(
-    pid: u32,
-    proc_start: u64,
-    parents: &HashMap<u32, u32>,
-    shells: &[LiveShell],
-) -> Option<String> {
-    find_windows_owner(
-        pid,
-        proc_start,
-        |p| parents.get(&p).copied(),
-        os::process_start_time,
-        shells,
-    )
 }
 
 /// セッション一覧の各要素に、起動元の PTY の id (`pty_id`) を埋める。
@@ -337,7 +318,13 @@ pub fn assign_pty_ids(
     fill_pty_ids(sessions, now_ms, |distro, pid, proc_start| match distro {
         None => {
             let parents = parents.get_or_insert_with(|| os::parent_table().unwrap_or_default());
-            windows_owner(pid, proc_start, parents, shells)
+            find_windows_owner(
+                pid,
+                proc_start,
+                |p| parents.get(&p).copied(),
+                os::process_start_time,
+                shells,
+            )
         }
         Some(distro) => {
             let key = (distro.to_string(), pid, proc_start);
@@ -351,13 +338,8 @@ pub fn assign_pty_ids(
 
 // ─── OS への問い合わせ ───────────────────────────────────────────────────────
 
-/// プロセスの開始時刻 (FILETIME を u64 にしたもの) を返す。取れなければ `None`。
-///
-/// claude が `procStart` に書く値 (Windows では FILETIME の 10 進数) と同じ形。
 /// PTY のシェルの開始時刻を控えるのにも使う (pty.rs)。
-pub fn process_start_time(pid: u32) -> Option<u64> {
-    os::process_start_time(pid)
-}
+pub use os::process_start_time;
 
 #[cfg(windows)]
 mod os {
@@ -399,7 +381,9 @@ mod os {
         Some(table)
     }
 
-    /// プロセスの開始時刻 (FILETIME) を返す。開けない・取れないなら `None`。
+    /// プロセスの開始時刻 (FILETIME を u64 にしたもの) を返す。開けない・取れないなら `None`。
+    ///
+    /// claude が `procStart` に書く値 (Windows では FILETIME の 10 進数) と同じ形。
     pub fn process_start_time(pid: u32) -> Option<u64> {
         // SAFETY: 引数の妥当性だけが要件の Win32 呼び出し。失敗は null で返る。
         let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };

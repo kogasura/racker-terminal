@@ -418,8 +418,8 @@ describe('tabDistro', () => {
   });
 
   it('55: -d が無ければ undefined（既定 distro / Windows 側）', () => {
-    expect(tabDistro({ id: 't1', shell: 'wsl.exe', args: ['--cd', '~'] })).toBeUndefined();
-    expect(tabDistro({ id: 't2', cwd: 'C:\\dev' })).toBeUndefined();
+    expect(tabDistro({ shell: 'wsl.exe', args: ['--cd', '~'] })).toBeUndefined();
+    expect(tabDistro({ shell: 'nu' })).toBeUndefined();
   });
 });
 
@@ -632,7 +632,9 @@ describe('matchSessionsToTabs / adoptableTabIds — ステージ 0（claude を�
 
   it('ptyId を持つがどのタブとも一致しないセッションは、cwd 照合の対象にならず採用の集計にも数えない', () => {
     const tabs = [wslTab('t1')];
-    // 閉じたタブの claude など。フォルダはタブと同じ
+    // 同じ PTY の `claude -p`、PTY の id がまだタブに反映されていない間、別の側のタブの PTY から
+    // 起動した claude など。フォルダはタブと同じ。閉じたタブの claude は Rust が ptyId を
+    // 返さないので、こうはならず従来どおり cwd 照合になる
     const orphan = session({ sessionId: 's-orphan', cwd: '/home/me/fundit-wsl', ptyId: 'pty-closed' });
     const legacy = session({ sessionId: 's-old', cwd: '/home/me/fundit-wsl', startedAt: 20 });
 
@@ -644,12 +646,39 @@ describe('matchSessionsToTabs / adoptableTabIds — ステージ 0（claude を�
     expect(adoptableTabIds([orphan, legacy], tabs, matches).has('t1')).toBe(true);
   });
 
-  it('ptyId が無いセッションと ptyId が無いタブは、ステージ 0 では結びつかない', () => {
-    const tabs = [{ id: 't1', cwd: 'C:\\dev\\x', shell: 'nu' }];
+  // null は Rust の None が紛れ込んだ場合。null 同士も一致とみなさない
+  it.each([undefined, null])('ptyId が %s のセッションとタブは、ステージ 0 では結びつかない', (ptyId) => {
+    const tabs = [{ id: 't1', cwd: 'C:\\dev\\x', shell: 'nu', ptyId: ptyId as unknown as string }];
     // cwd も違うので、ステージ 0 で結びつかなければどこにも付かない
-    const other: ClaudeSession = { sessionId: 's1', cwd: 'C:\\dev\\other', startedAt: 10 };
+    const other = { sessionId: 's1', cwd: 'C:\\dev\\other', startedAt: 10, ptyId } as unknown as ClaudeSession;
 
     expect(matchSessionsToTabs([other], tabs).size).toBe(0);
+  });
+
+  it('Windows タブの ptyId を持つ WSL のセッション（タブで `wsl` と打って起動した claude）は、結びつかず採用もされない', () => {
+    // Windows タブのシェルは WSLENV 経由で RACKER_PTY_ID を WSL へ渡すので、同じ目印が届く
+    const tabs = [{ id: 'win', cwd: 'C:\\dev\\x', shell: 'nu', ptyId: 'pty-win' }];
+    const wsl = session({ ptyId: 'pty-win' });
+
+    const matches = matchSessionsToTabs([wsl], tabs);
+
+    expect(matches.size).toBe(0);
+    expect(adoptableTabIds([wsl], tabs, matches).size).toBe(0);
+  });
+
+  it('WSL タブの ptyId を持つ Windows のセッション（interop で起動した claude.exe）も結びつかない', () => {
+    const tabs = [wslTab('t1')];
+    const win: ClaudeSession = { sessionId: 's-win', cwd: 'C:\\dev\\x', startedAt: 10, ptyId: 'pty-t1' };
+
+    expect(matchSessionsToTabs([win], tabs).size).toBe(0);
+  });
+
+  it('matches に側の違う組が入っていても、PTY の一致を理由に無条件では採用しない', () => {
+    const tabs = [{ id: 'win', cwd: 'C:\\dev\\x', shell: 'nu', ptyId: 'pty-win' }];
+    const wsl = session({ sessionId: 's-other', ptyId: 'pty-win' });
+
+    // matchSessionsToTabs の経路では起きないが、isPtyBound の条件を matchByPty とそろえたことを確かめる
+    expect(adoptableTabIds([wsl], tabs, new Map([['win', wsl]])).size).toBe(0);
   });
 
   it('同じ PTY に候補が複数あれば、タブに記録した ID のものを選ぶ', () => {
@@ -705,12 +734,6 @@ describe('matchSessionsToTabs / adoptableTabIds — ステージ 0（claude を�
     expect(matches.has('t1')).toBe(false);
   });
 
-  it('null が紛れ込んだ ptyId 同士は一致とみなさない', () => {
-    const tabs = [{ id: 't1', cwd: 'C:\\dev\\x', ptyId: null as unknown as string }];
-    const s = { sessionId: 's1', cwd: 'C:\\dev\\other', ptyId: null } as unknown as ClaudeSession;
-
-    expect(matchSessionsToTabs([s], tabs).size).toBe(0);
-  });
 });
 
 describe('coveredTabIds', () => {
@@ -883,6 +906,8 @@ describe('relaunchedSessionCandidates', () => {
 
   const baseTab = {
     id: 't1',
+    shell: 'nu',
+    cwd: CWD,
     launchClaude: true as const,
     claudeSessionId: RECORDED,
     claudeSessionCwd: CWD,
@@ -906,9 +931,26 @@ describe('relaunchedSessionCandidates', () => {
     ]);
   });
 
+  /** `--cd /home/me/app` で開いた WSL の Claude タブ（記録 RECORDED の会話ログは無い）。 */
+  const wslTab = {
+    ...baseTab,
+    shell: 'wsl.exe',
+    cwd: undefined,
+    args: ['-d', 'Ubuntu', '--cd', '/home/me/app'],
+    claudeSessionCwd: '/home/me/app',
+    claudeSessionDistro: 'Ubuntu',
+  };
+
   it('WSL のタブでは記録した distro を返す（会話ログを探す場所になる）', () => {
-    const tab = { ...baseTab, claudeSessionCwd: '/home/me/app', claudeSessionDistro: 'Ubuntu' };
-    expect(candidates(tab)[0]).toMatchObject({ cwd: '/home/me/app', distro: 'Ubuntu' });
+    const session = { ...relaunched, cwd: '/home/me/app', distro: 'Ubuntu' };
+    expect(candidates(wslTab, session)[0]).toMatchObject({ cwd: '/home/me/app', distro: 'Ubuntu' });
+  });
+
+  it('cd した先で打ち直した claude（PTY の一致で adoptable）は対象外（タブの場所で続けてしまうため）', () => {
+    // Claude タブの再開は場所を移さないので、乗り換えると次の起動で sub の会話を
+    // /home/me/app で --resume してしまう
+    const sub = { ...relaunched, cwd: '/home/me/app/sub', distro: 'Ubuntu' };
+    expect(candidates(wslTab, sub, ['t1'])).toEqual([]);
   });
 
   it('手動起動タブ（launchClaude が true でない）は対象外（もともと観測側に乗り換える）', () => {

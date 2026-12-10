@@ -132,7 +132,6 @@ describe('tabs machine', () => {
     // メニューが開いているときにボタンを押せば、まずメニューが閉じてから
     // クリックが届く。キーボードと違って誤爆の経路が無いので止める理由がない。
     const POINTER_COMMANDS: readonly TabsEvent[] = [
-      { type: 'tabs/tab-create-requested' },
       { type: 'tabs/group-create-requested' },
       { type: 'tabs/favorite-spawn-requested', favoriteId: 'f1' },
       { type: 'tabs/sidebar-toggle-clicked' },

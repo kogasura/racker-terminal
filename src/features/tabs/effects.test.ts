@@ -93,17 +93,6 @@ describe('tabs effects', () => {
     restore.restore();
   });
 
-  it('create-tab: 選択中グループにタブを足す', () => {
-    boot().send({ type: 'tabs/tab-create-requested' });
-    const group = useAppStore.getState().groups.find((g) => g.id === 'g1');
-    expect(group?.tabIds).toHaveLength(3);
-  });
-
-  it('create-tab: グループが無ければ何もしない', () => {
-    useAppStore.setState({ activeGroupId: null });
-    expect(() => boot().send({ type: 'tabs/tab-create-requested' })).not.toThrow();
-  });
-
   it('create-group: 連番を振って作り、そのまま選択する', () => {
     const m = boot();
     m.send({ type: 'tabs/group-create-requested' });

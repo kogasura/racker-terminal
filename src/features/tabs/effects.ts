@@ -113,11 +113,6 @@ const handlers: HandlerMap = {
   // 開閉状態は設定として保存する (再起動しても隠したまま)
   'toggle-sidebar': (state) => state.updateSettings({ sidebarHidden: !state.settings.sidebarHidden }),
 
-  'create-tab': (state) => {
-    // グループが 1 つも無い起動直後は何もしない (タブバー自体が出ていない)
-    if (state.activeGroupId) state.createTab(state.activeGroupId);
-  },
-
   'activate-tab': (state, effect) => state.setActiveTab(effect.tabId),
 
   'close-tab': (state, effect) => state.removeTab(effect.tabId),

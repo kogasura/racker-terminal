@@ -38,8 +38,6 @@ export type TabsIntent =
  * そもそも無いため、止める理由がない。
  */
 export type TabsPointerIntent =
-  /** 選択中グループに新しいタブを足す (タブバーの +) */
-  | { readonly type: 'tabs/tab-create-requested' }
   /** 新しいグループを作って選択する (サイドバーの + New Group) */
   | { readonly type: 'tabs/group-create-requested' }
   /** タブをクリックして選んだ */

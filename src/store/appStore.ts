@@ -879,9 +879,7 @@ interface AppActions {
   /**
    * 指定フォルダを cwd にした新しいタブを spawn し、そのタブ ID を返す。
    * Windows Explorer の「Racker Terminal で開く」コンテキストメニューから使う。
-   * - 既定お気に入りが設定されている場合は、その shell / args / env / Claude 設定を
-   *   引き継ぎつつ cwd だけを指定フォルダに差し替える。
-   * - 既定お気に入りが無い場合は、フォルダ名をタイトルにした plain タブを開く。
+   * フォルダ名をタイトルにした plain タブ (既定シェル) を開く。
    */
   spawnAtPath: (path: string) => string;
   /**
@@ -1044,13 +1042,6 @@ interface AppActions {
   updateSettings: (patch: Partial<Settings>) => void;
 
   /**
-   * 既定お気に入りを設定する (null で解除)。
-   * 存在しない favId が渡された場合は no-op。
-   * Phase 4 P-H で追加。
-   */
-  setDefaultFavorite: (favId: string | null) => void;
-
-  /**
    * インストール済 WSL distro 一覧を更新する。
    * App 起動時に listWslDistros() から取得した値をセットする。
    * persist 対象外（ランタイム状態）。
@@ -1173,18 +1164,8 @@ export const useAppStore = create<Store>()(
     return id;
   },
 
-  removeFavorite: (favId) => {
-    set((state) => {
-      const isDefault = state.settings.defaultFavoriteId === favId;
-      return {
-        favorites: state.favorites.filter((f) => f.id !== favId),
-        // 削除対象が defaultFavoriteId と一致する場合は併せてクリアする (R3)
-        settings: isDefault
-          ? { ...state.settings, defaultFavoriteId: undefined }
-          : state.settings,
-      };
-    });
-  },
+  removeFavorite: (favId) =>
+    set((state) => ({ favorites: state.favorites.filter((f) => f.id !== favId) })),
 
   updateFavorite: (favId, patch) =>
     set((state) => {
@@ -1221,28 +1202,8 @@ export const useAppStore = create<Store>()(
     });
   },
 
-  spawnAtPath: (path) => {
-    const state = get();
-    const { defaultFavoriteId } = state.settings;
-    // 既定お気に入りがあれば、その設定を引き継ぎつつ cwd を上書きして開く。
-    if (defaultFavoriteId) {
-      const fav = state.favorites.find((f) => f.id === defaultFavoriteId);
-      if (fav) {
-        return get().createTab(undefined, {
-          userTitle: fav.defaultTabTitle ?? fav.title,
-          shell: fav.shell,
-          cwd: path,
-          args: fav.args ? [...fav.args] : undefined,
-          env: fav.env ? { ...fav.env } : undefined,
-          launchClaude: fav.launchClaude,
-          bypassPermissions: fav.bypassPermissions,
-          themeId: fav.themeId,
-        });
-      }
-    }
-    // 既定お気に入りなし → フォルダ名をタイトルにした plain タブ
-    return get().createTab(undefined, { userTitle: pathBasename(path), cwd: path });
-  },
+  spawnAtPath: (path) =>
+    get().createTab(undefined, { userTitle: pathBasename(path), cwd: path }),
 
   setActiveTab: (tabId) =>
     set((state) => {
@@ -1722,18 +1683,6 @@ export const useAppStore = create<Store>()(
   updateSettings: (patch) =>
     set((state) => ({ settings: { ...state.settings, ...patch } })),
 
-  setDefaultFavorite: (favId) => {
-    set((state) => {
-      // null の場合は解除
-      if (favId === null) {
-        return { settings: { ...state.settings, defaultFavoriteId: undefined } };
-      }
-      // 存在しない favId は no-op
-      if (!state.favorites.some((f) => f.id === favId)) return {};
-      return { settings: { ...state.settings, defaultFavoriteId: favId } };
-    });
-  },
-
   setWslDistros: (distros) => set({ wslDistros: distros }),
 
   setQuickAccess: (folders) => set({ quickAccess: folders }),
@@ -1828,7 +1777,7 @@ export const useAppStore = create<Store>()(
         }
 
         // v1 → v6 は optional フィールドの追加のみでデータ変換が不要なため、分岐を持たない。
-        //   v1 → v2: settings.defaultFavoriteId
+        //   v1 → v2: settings.defaultFavoriteId (廃止済み。保存データに残っていても読まない)
         //   v2 → v3: Tab.args / Favorite.args
         //   v3 → v4: Tab.launchClaude / Tab.claudeSessionId / Favorite.launchClaude
         //   v4 → v5: activeGroupId (未保存なら initialSelection がフォールバックする)

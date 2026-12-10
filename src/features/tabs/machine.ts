@@ -57,7 +57,6 @@ export type TabsEffect =
   | { readonly kind: 'close-group'; readonly groupId: string }
   | { readonly kind: 'spawn-favorite-by-id'; readonly favoriteId: string }
   | { readonly kind: 'remove-favorite'; readonly favoriteId: string }
-  | { readonly kind: 'toggle-default-favorite'; readonly favoriteId: string }
   | { readonly kind: 'add-favorite'; readonly favorite: Omit<Favorite, 'id'> }
   | {
       readonly kind: 'update-favorite';
@@ -221,9 +220,6 @@ const handlers: HandlerMap = {
 
   'tabs/favorite-remove-requested': (state, event) =>
     dispatch(state, { kind: 'remove-favorite', favoriteId: event.favoriteId }),
-
-  'tabs/favorite-default-toggled': (state, event) =>
-    dispatch(state, { kind: 'toggle-default-favorite', favoriteId: event.favoriteId }),
 
   'tabs/favorite-added': (state, event) =>
     dispatch(state, { kind: 'add-favorite', favorite: event.favorite }),

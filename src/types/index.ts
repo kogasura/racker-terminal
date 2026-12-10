@@ -408,13 +408,6 @@ export interface Settings {
    */
   transparency?: number;  // default: 1.0 (不透明)
   /**
-   * 既定として使うお気に入り ID。エクスプローラーの「Racker Terminal で開く」で、
-   * このお気に入りの設定を引き継いで指定フォルダを開く (spawnAtPath)。
-   * 未設定 or 該当 favorite が存在しない場合は plain タブを開く。
-   * Phase 4 P-H で追加。
-   */
-  defaultFavoriteId?: string;
-  /**
    * Claude タブが応答待ち / 完了になったときにデスクトップ通知を出すか。
    *
    * 未設定 (undefined) は **有効**として扱う。サイドバーの表示は racker の

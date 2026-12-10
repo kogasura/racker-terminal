@@ -183,12 +183,6 @@ const handlers: HandlerMap = {
 
   'remove-favorite': (state, effect) => state.removeFavorite(effect.favoriteId),
 
-  'toggle-default-favorite': (state, effect) => {
-    // 既定なら解除、そうでなければ設定
-    const isDefault = state.settings.defaultFavoriteId === effect.favoriteId;
-    state.setDefaultFavorite(isDefault ? null : effect.favoriteId);
-  },
-
   'add-favorite': (state, effect) => {
     state.addFavorite(effect.favorite);
   },

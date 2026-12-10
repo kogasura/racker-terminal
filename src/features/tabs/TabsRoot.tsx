@@ -116,8 +116,7 @@ export function useTabItemView(tabId: string): TabItemViewModel {
  */
 export function useFavoritesView(): FavoritesViewModel {
   const favorites = useAppStore(useShallow((s) => s.favorites));
-  const defaultFavoriteId = useAppStore((s) => s.settings.defaultFavoriteId);
-  return useMemo(() => selectFavorites(favorites, defaultFavoriteId), [favorites, defaultFavoriteId]);
+  return useMemo(() => selectFavorites(favorites), [favorites]);
 }
 
 /**

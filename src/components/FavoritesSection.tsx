@@ -18,21 +18,17 @@ type DialogState =
 /** B2: お気に入りアイテムを D&D 並び替え可能にする sortable ラッパー */
 function SortableFavoriteItem({
   fav,
-  isDefault,
   launchClaude,
   onSpawn,
   onEdit,
   onRemove,
-  onSetDefault,
   onContextMenuOpen,
 }: {
   fav: Favorite;
-  isDefault: boolean;
   launchClaude: boolean;
   onSpawn: () => void;
   onEdit: () => void;
   onRemove: () => void;
-  onSetDefault: () => void;
   onContextMenuOpen: (open: boolean) => void;
 }) {
   // F-M6: kind は DRAG_KIND 定数経由で指定（typo を型レベルで検出）
@@ -45,12 +41,6 @@ function SortableFavoriteItem({
     transform: CSS.Transform.toString(transform),
     transition,
   };
-
-  const iconClass = isDefault
-    ? 'favorite-item__icon favorite-item__icon--default'
-    : 'favorite-item__icon';
-  const icon = isDefault ? '⭐' : '★';
-  const titleAttr = isDefault ? `${fav.title} (既定)` : fav.title;
 
   return (
     <ContextMenu.Root onOpenChange={onContextMenuOpen}>
@@ -69,9 +59,9 @@ function SortableFavoriteItem({
           // role と tabIndex は attributes に含まれるため、明示指定は attributes スプレッドの後に置く
           role="button"
           tabIndex={0}
-          title={titleAttr}
+          title={fav.title}
         >
-          <span className={iconClass}>{icon}</span>
+          <span className="favorite-item__icon">★</span>
           <span className="favorite-item__title">{fav.title}</span>
           {launchClaude && <ClaudeMark />}
         </div>
@@ -91,16 +81,6 @@ function SortableFavoriteItem({
             onSelect={onEdit}
           >
             編集
-          </ContextMenu.Item>
-
-          <ContextMenu.Separator className="context-menu__separator" />
-
-          {/* Phase 4 P-H: 既定として設定 / 既定を解除 */}
-          <ContextMenu.Item
-            className="context-menu__item"
-            onSelect={onSetDefault}
-          >
-            {isDefault ? '既定を解除' : '既定として設定'}
           </ContextMenu.Item>
 
           <ContextMenu.Separator className="context-menu__separator" />
@@ -153,11 +133,10 @@ export const FavoritesSection = memo(function FavoritesSection() {
               items={items.map((item) => item.favorite.id)}
               strategy={verticalListSortingStrategy}
             >
-              {items.map(({ favorite, isDefault, launchClaude }) => (
+              {items.map(({ favorite, launchClaude }) => (
                 <SortableFavoriteItem
                   key={favorite.id}
                   fav={favorite}
-                  isDefault={isDefault}
                   launchClaude={launchClaude}
                   onSpawn={() =>
                     emit({ type: 'tabs/favorite-spawn-requested', favoriteId: favorite.id })
@@ -165,9 +144,6 @@ export const FavoritesSection = memo(function FavoritesSection() {
                   onEdit={() => setDialogState({ mode: 'edit', favorite })}
                   onRemove={() =>
                     emit({ type: 'tabs/favorite-remove-requested', favoriteId: favorite.id })
-                  }
-                  onSetDefault={() =>
-                    emit({ type: 'tabs/favorite-default-toggled', favoriteId: favorite.id })
                   }
                   onContextMenuOpen={(open) =>
                     emit({ type: open ? 'tabs/context-menu-opened' : 'tabs/context-menu-closed' })

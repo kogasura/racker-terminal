@@ -843,7 +843,7 @@ describe('appStore', () => {
 
   // --- spawnAtPath ---
   describe('spawnAtPath', () => {
-    it('既定お気に入りが無い場合はフォルダ名タイトルの plain タブを開く', () => {
+    it('フォルダ名タイトルの plain タブを開く', () => {
       useAppStore.getState().createGroup();
       const tabId = useAppStore.getState().spawnAtPath('C:\\work\\myproj');
       const tab = useAppStore.getState().tabs[tabId];
@@ -854,36 +854,18 @@ describe('appStore', () => {
       expect(tab.shell).toBeUndefined();
     });
 
-    it('既定お気に入りがある場合は shell/args/env を引き継ぎ cwd を上書きする', () => {
+    it('廃止した既定お気に入り (defaultFavoriteId) が保存データに残っていても読まない', () => {
       useAppStore.getState().createGroup();
-      const favId = useAppStore.getState().addFavorite({
-        title: 'PS',
-        shell: 'pwsh',
-        cwd: '/original',
-        args: ['-NoLogo'],
-        env: { X: '1' },
-        defaultTabTitle: 'PowerShell',
-      });
-      useAppStore.getState().setDefaultFavorite(favId);
-
-      const tabId = useAppStore.getState().spawnAtPath('D:\\here');
-      const tab = useAppStore.getState().tabs[tabId];
-      expect(tab.shell).toBe('pwsh');
-      expect(tab.cwd).toBe('D:\\here'); // お気に入りの cwd ではなく指定フォルダ
-      expect(tab.args).toEqual(['-NoLogo']);
-      expect(tab.env).toEqual({ X: '1' });
-      expect(tab.userTitle).toBe('PowerShell');
-    });
-
-    it('既定お気に入り ID が存在しない場合は plain タブにフォールバックする', () => {
-      useAppStore.getState().createGroup();
+      const favId = useAppStore.getState().addFavorite({ title: 'PS', shell: 'pwsh', launchClaude: true });
       useAppStore.setState((s) => ({
-        settings: { ...s.settings, defaultFavoriteId: 'ghost' },
+        settings: { ...s.settings, defaultFavoriteId: favId } as typeof s.settings,
       }));
       const tabId = useAppStore.getState().spawnAtPath('/tmp/x');
       const tab = useAppStore.getState().tabs[tabId];
       expect(tab.cwd).toBe('/tmp/x');
       expect(tab.userTitle).toBe('x');
+      expect(tab.shell).toBeUndefined();
+      expect(tab.launchClaude).toBeFalsy();
     });
   });
 
@@ -1253,53 +1235,6 @@ describe('appStore', () => {
       expect(after.fontFamily).toBe(before.fontFamily);
       expect(after.scrollback).toBe(before.scrollback);
       expect(after.theme).toBe(before.theme);
-    });
-  });
-
-  // --- setDefaultFavorite ---
-  describe('setDefaultFavorite', () => {
-    it('有効な favId を渡すと settings.defaultFavoriteId が更新される', () => {
-      const favId = useAppStore.getState().addFavorite({ title: 'WSL' });
-      useAppStore.getState().setDefaultFavorite(favId);
-      expect(useAppStore.getState().settings.defaultFavoriteId).toBe(favId);
-    });
-
-    it('null を渡すと settings.defaultFavoriteId が undefined になる', () => {
-      const favId = useAppStore.getState().addFavorite({ title: 'WSL' });
-      useAppStore.getState().setDefaultFavorite(favId);
-      useAppStore.getState().setDefaultFavorite(null);
-      expect(useAppStore.getState().settings.defaultFavoriteId).toBeUndefined();
-    });
-
-    it('存在しない favId は no-op（settings が変わらない）', () => {
-      const settingsBefore = useAppStore.getState().settings;
-      useAppStore.getState().setDefaultFavorite('non-existent-fav');
-      expect(useAppStore.getState().settings).toBe(settingsBefore);
-    });
-  });
-
-  // --- removeFavorite (defaultFavoriteId クリア) ---
-  describe('removeFavorite — defaultFavoriteId のクリア', () => {
-    it('削除対象が defaultFavoriteId と一致する場合、defaultFavoriteId が undefined になる', () => {
-      const favId = useAppStore.getState().addFavorite({ title: 'WSL' });
-      useAppStore.getState().setDefaultFavorite(favId);
-      expect(useAppStore.getState().settings.defaultFavoriteId).toBe(favId);
-
-      useAppStore.getState().removeFavorite(favId);
-
-      expect(useAppStore.getState().settings.defaultFavoriteId).toBeUndefined();
-      expect(useAppStore.getState().favorites).toHaveLength(0);
-    });
-
-    it('削除対象が defaultFavoriteId と異なる場合、defaultFavoriteId は変わらない', () => {
-      const fav1 = useAppStore.getState().addFavorite({ title: 'WSL' });
-      const fav2 = useAppStore.getState().addFavorite({ title: 'PowerShell' });
-      useAppStore.getState().setDefaultFavorite(fav1);
-
-      useAppStore.getState().removeFavorite(fav2);
-
-      expect(useAppStore.getState().settings.defaultFavoriteId).toBe(fav1);
-      expect(useAppStore.getState().favorites).toHaveLength(1);
     });
   });
 
@@ -3216,16 +3151,6 @@ describe('テーマ (themeId)', () => {
     const tabId = useAppStore.getState().spawnFavorite(favId);
 
     expect(useAppStore.getState().tabs[tabId!].themeId).toBeUndefined();
-  });
-
-  it('spawnAtPath: 既定お気に入りの themeId を引き継ぐ', () => {
-    useAppStore.getState().createGroup();
-    const favId = useAppStore.getState().addFavorite({ title: 'Ember', themeId: 'racker-ember' });
-    useAppStore.getState().setDefaultFavorite(favId);
-
-    const tabId = useAppStore.getState().spawnAtPath('C:\\work');
-
-    expect(useAppStore.getState().tabs[tabId].themeId).toBe('racker-ember');
   });
 
   it('duplicateTab: 複製先に themeId が残る', () => {

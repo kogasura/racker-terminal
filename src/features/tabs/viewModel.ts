@@ -150,8 +150,6 @@ export function selectMoveTargets(
 /** お気に入り 1 件ぶん。 */
 export interface FavoriteViewModel {
   readonly favorite: Favorite;
-  /** 既定のお気に入り (エクスプローラーから開くときに使うもの) か。 */
-  readonly isDefault: boolean;
   /** クリックで claude を起動するか (起動するものにだけ印を付ける)。 */
   readonly launchClaude: boolean;
 }
@@ -163,14 +161,10 @@ export interface FavoritesViewModel {
   readonly isEmpty: boolean;
 }
 
-export function selectFavorites(
-  favorites: readonly Favorite[],
-  defaultFavoriteId: string | null | undefined,
-): FavoritesViewModel {
+export function selectFavorites(favorites: readonly Favorite[]): FavoritesViewModel {
   return {
     items: favorites.map((favorite) => ({
       favorite,
-      isDefault: favorite.id === defaultFavoriteId,
       launchClaude: favorite.launchClaude === true,
     })),
     isEmpty: favorites.length === 0,

@@ -98,8 +98,6 @@ export type TabsPointerIntent =
   | { readonly type: 'tabs/quick-access-bypass-toggled'; readonly path: string }
   /** クイックアクセスの一覧を読み直したい (エクスプローラー側でピン留めを変えたあと) */
   | { readonly type: 'tabs/quick-access-refresh-requested' }
-  /** 既定のお気に入りを切り替える (既定なら解除、そうでなければ設定) */
-  | { readonly type: 'tabs/favorite-default-toggled'; readonly favoriteId: string }
   /** お気に入りを新規登録する */
   | { readonly type: 'tabs/favorite-added'; readonly favorite: Omit<Favorite, 'id'> }
   /** お気に入りの内容を書き換える */

@@ -216,22 +216,6 @@ describe('tabs effects', () => {
     expect(useAppStore.getState().activeGroupId).toBe('g2');
   });
 
-  it('既定のお気に入りはトグルになる（既定なら解除）', () => {
-    const m = boot();
-    m.send({
-      type: 'tabs/favorite-added',
-      favorite: { title: 'A', shell: 'nu' } as never,
-    });
-    const favId = useAppStore.getState().favorites[0].id;
-
-    m.send({ type: 'tabs/favorite-default-toggled', favoriteId: favId });
-    expect(useAppStore.getState().settings.defaultFavoriteId).toBe(favId);
-
-    // 解除は undefined になる (store 側が null を undefined に畳む)
-    m.send({ type: 'tabs/favorite-default-toggled', favoriteId: favId });
-    expect(useAppStore.getState().settings.defaultFavoriteId).toBeUndefined();
-  });
-
   it('お気に入りの追加 / 書き換え / 削除が store に届く', () => {
     const m = boot();
     m.send({ type: 'tabs/favorite-added', favorite: { title: 'A', shell: 'nu' } as never });

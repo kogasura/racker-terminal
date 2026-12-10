@@ -816,8 +816,8 @@ function pickInitialGroup(
  *
  * グループは前回終了時の選択 (persistedGroupId) を復元する。これが無い / 既に
  * 消えている場合だけ、タブを持つ最初のグループへフォールバックする。
- * 前回と違うフォルダで起動すると、そのまま Ctrl+T したときに意図しない
- * グループへタブが入るため、選択の復元は「どこにタブを作るか」の一貫性の一部。
+ * 前回と違うフォルダで起動すると、そのままお気に入りなどからタブを開いたときに
+ * 意図しないグループへタブが入るため、選択の復元は「どこにタブを作るか」の一貫性の一部。
  */
 function initialSelection(
   groups: Group[],
@@ -1049,15 +1049,6 @@ interface AppActions {
    * Phase 4 P-H で追加。
    */
   setDefaultFavorite: (favId: string | null) => void;
-
-  /**
-   * 既定お気に入りで新規タブを spawn する。
-   * - settings.defaultFavoriteId が設定されていて、その favorite が存在する → spawnFavorite を呼ぶ
-   * - そうでなければ createTab(undefined, { userTitle: 'Terminal' }) で plain タブを作成
-   * - 返り値: 作成したタブの ID
-   * Phase 4 P-H で追加。
-   */
-  spawnDefaultOrNew: () => string;
 
   /**
    * インストール済 WSL distro 一覧を更新する。
@@ -1467,7 +1458,7 @@ export const useAppStore = create<Store>()(
         // フォールバック先は必ず同じグループのタブ (selectFallbackTab 参照)。
         // グループ内の最後のタブを閉じた場合 (newActiveTabId が null) は
         // syncGroupSelection が空を返し、そのグループの選択が維持される
-        // （空のまま留まり、次の Ctrl+T はこのグループに入る）。
+        // （空のまま留まり、次に開いたタブはこのグループに入る）。
         ...syncGroupSelection(newTabs, state.lastActiveTabByGroup, newActiveTabId),
       };
     });
@@ -1743,21 +1734,6 @@ export const useAppStore = create<Store>()(
     });
   },
 
-  spawnDefaultOrNew: () => {
-    const state = get();
-    const { defaultFavoriteId } = state.settings;
-    if (defaultFavoriteId) {
-      const fav = state.favorites.find((f) => f.id === defaultFavoriteId);
-      if (fav) {
-        const tabId = state.spawnFavorite(defaultFavoriteId);
-        // spawnFavorite は favorite が存在する場合必ず string を返す
-        return tabId as string;
-      }
-    }
-    // defaultFavoriteId 未設定 or favorite が削除済 → plain Terminal タブ
-    return get().createTab(undefined, { userTitle: 'Terminal' });
-  },
-
   setWslDistros: (distros) => set({ wslDistros: distros }),
 
   setQuickAccess: (folders) => set({ quickAccess: folders }),
@@ -1900,7 +1876,7 @@ export const useAppStore = create<Store>()(
         favorites: state.favorites,
         settings: state.settings,
         // 選択中グループだけは保存する。再起動で別のフォルダに飛ぶと、そのまま
-        // Ctrl+T したときに意図しないグループへタブが入るため。
+        // タブを開いたときに意図しないグループへタブが入るため。
         activeGroupId: state.activeGroupId,
         // activeTabId / editingId / wslDistros / quickAccess は OFF
         // updater は store ではなく features/updater の Mediator が持つ。

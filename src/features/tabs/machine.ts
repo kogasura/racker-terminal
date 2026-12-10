@@ -55,7 +55,6 @@ export type TabsEffect =
   | { readonly kind: 'start-editing-group'; readonly groupId: string }
   | { readonly kind: 'rename-group'; readonly groupId: string; readonly title: string }
   | { readonly kind: 'close-group'; readonly groupId: string }
-  | { readonly kind: 'create-tab-in-group'; readonly groupId: string }
   | { readonly kind: 'spawn-favorite-by-id'; readonly favoriteId: string }
   | { readonly kind: 'remove-favorite'; readonly favoriteId: string }
   | { readonly kind: 'toggle-default-favorite'; readonly favoriteId: string }
@@ -82,7 +81,6 @@ export type TabsEffect =
     }
   | { readonly kind: 'navigate'; readonly direction: NavigateDirection }
   | { readonly kind: 'restore' }
-  | { readonly kind: 'spawn-default' }
   | { readonly kind: 'toggle-sidebar' };
 
 export const initialState: TabsState = { input: 'accepting', drag: null };
@@ -151,9 +149,6 @@ const handlers: HandlerMap = {
   'tabs/restore-requested': (state) =>
     accepting(state) ? dispatch(state, { kind: 'restore' }) : null,
 
-  'tabs/spawn-default-requested': (state) =>
-    accepting(state) ? dispatch(state, { kind: 'spawn-default' }) : null,
-
   'tabs/sidebar-toggle-requested': (state) =>
     accepting(state) ? dispatch(state, { kind: 'toggle-sidebar' }) : null,
 
@@ -201,9 +196,6 @@ const handlers: HandlerMap = {
 
   'tabs/group-close-requested': (state, event) =>
     dispatch(state, { kind: 'close-group', groupId: event.groupId }),
-
-  'tabs/tab-create-in-group-requested': (state, event) =>
-    dispatch(state, { kind: 'create-tab-in-group', groupId: event.groupId }),
 
   'tabs/sidebar-toggle-clicked': (state) => dispatch(state, { kind: 'toggle-sidebar' }),
 

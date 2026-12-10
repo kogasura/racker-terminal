@@ -1113,7 +1113,7 @@ describe('appStore', () => {
 
       const after = useAppStore.getState();
       expect(after.tabs[t1].groupId).toBe(g2);
-      // 空になっても選択は G1 に留まる（次の Ctrl+T は G1 に入る）
+      // 空になっても選択は G1 に留まる（次に開いたタブは G1 に入る）
       expect(after.activeGroupId).toBe(g1);
       expect(after.activeTabId).toBeNull();
     });
@@ -1303,55 +1303,6 @@ describe('appStore', () => {
     });
   });
 
-  // --- spawnDefaultOrNew ---
-  describe('spawnDefaultOrNew', () => {
-    it('defaultFavoriteId 未設定時は plain Terminal タブが作成される', () => {
-      useAppStore.getState().createGroup();
-      const tabId = useAppStore.getState().spawnDefaultOrNew();
-
-      expect(tabId).toBeTruthy();
-      const tab = useAppStore.getState().tabs[tabId];
-      expect(tab).toBeDefined();
-      expect(tab.userTitle).toBe('Terminal');
-      expect(tab.shell).toBeUndefined();
-    });
-
-    it('defaultFavoriteId が設定されていて favorite が存在する場合、その favorite で spawn される', () => {
-      useAppStore.getState().createGroup();
-      const favId = useAppStore.getState().addFavorite({
-        title: 'WSL',
-        shell: 'wsl.exe',
-        cwd: '/home/user',
-        env: { WSL_DISTRO: 'Ubuntu' },
-      });
-      useAppStore.getState().setDefaultFavorite(favId);
-
-      const tabId = useAppStore.getState().spawnDefaultOrNew();
-
-      expect(tabId).toBeTruthy();
-      const tab = useAppStore.getState().tabs[tabId];
-      expect(tab).toBeDefined();
-      expect(tab.shell).toBe('wsl.exe');
-      expect(tab.cwd).toBe('/home/user');
-      expect(tab.env).toEqual({ WSL_DISTRO: 'Ubuntu' });
-    });
-
-    it('defaultFavoriteId が設定されていても favorite が削除済の場合は plain Terminal タブ', () => {
-      useAppStore.getState().createGroup();
-      const favId = useAppStore.getState().addFavorite({ title: 'WSL', shell: 'wsl.exe' });
-      // settings に直接 defaultFavoriteId をセットして favorite が存在しない状態を作る
-      useAppStore.setState((s) => ({
-        settings: { ...s.settings, defaultFavoriteId: favId },
-        favorites: [],  // favorites を空にして「削除済」を模倣
-      }));
-
-      const tabId = useAppStore.getState().spawnDefaultOrNew();
-
-      const tab = useAppStore.getState().tabs[tabId];
-      expect(tab.userTitle).toBe('Terminal');
-      expect(tab.shell).toBeUndefined();
-    });
-  });
 });
 
 // --- selectFallbackTab ---
@@ -1751,7 +1702,7 @@ describe('グループ選択 (activeGroupId)', () => {
 
   // --- 新規タブは「サイドバーで選択中のグループ」に作られる ---
   //
-  // Ctrl+T / タイトルバーの + / お気に入り / フォルダを開く は groupId を渡さずに
+  // お気に入り / フォルダを開く / クイックアクセス は groupId を渡さずに
   // createTab を呼ぶ。ここで activeGroupId ではなく「アクティブタブの所属グループ」を
   // 見ていると、タブが 1 つも無いグループを選んでいる間 (activeTabId === null) に
   // groups[0] へフォールバックし、別のグループにタブができてしまう。
@@ -1766,17 +1717,6 @@ describe('グループ選択 (activeGroupId)', () => {
 
     expect(useAppStore.getState().tabs[tabId].groupId).toBe(empty);
     expect(useAppStore.getState().groups.find((g) => g.id === empty)?.tabIds).toEqual([tabId]);
-  });
-
-  it('Ctrl+T (spawnDefaultOrNew) も選択中の空グループにタブを作る', () => {
-    const g1 = useAppStore.getState().createGroup('G1');
-    useAppStore.getState().createTab(g1);
-    const empty = useAppStore.getState().createGroup('Empty');
-    useAppStore.getState().setActiveGroup(empty);
-
-    const tabId = useAppStore.getState().spawnDefaultOrNew();
-
-    expect(useAppStore.getState().tabs[tabId].groupId).toBe(empty);
   });
 
   it('お気に入り起動も選択中の空グループにタブを作る', () => {
@@ -2595,7 +2535,7 @@ describe('persist onRehydrateStorage 整合性ガード', () => {
     expect(state.editingId).toBeNull();
   });
 
-  // 再起動で別のフォルダに飛ぶと、そのまま Ctrl+T したときに意図しない
+  // 再起動で別のフォルダに飛ぶと、そのままタブを開いたときに意図しない
   // グループへタブが入るため、選択したグループは保存して復元する
   it('保存された activeGroupId のグループを選択して復元する', () => {
     const state = {

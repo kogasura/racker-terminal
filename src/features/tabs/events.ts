@@ -25,8 +25,6 @@ export type TabsIntent =
   | { readonly type: 'tabs/navigate-requested'; readonly direction: NavigateDirection }
   /** 最後に閉じたタブを復元する (Ctrl+Shift+T) */
   | { readonly type: 'tabs/restore-requested' }
-  /** 既定タブを開く (Ctrl+T) */
-  | { readonly type: 'tabs/spawn-default-requested' }
   /** 左サイドバーの表示 / 非表示を切り替える (Ctrl+Shift+B) */
   | { readonly type: 'tabs/sidebar-toggle-requested' };
 
@@ -72,8 +70,6 @@ export type TabsPointerIntent =
   | { readonly type: 'tabs/group-renamed'; readonly groupId: string; readonly title: string }
   /** グループを閉じる */
   | { readonly type: 'tabs/group-close-requested'; readonly groupId: string }
-  /** 指定グループに新しいタブを足す (グループの右クリックメニュー) */
-  | { readonly type: 'tabs/tab-create-in-group-requested'; readonly groupId: string }
   /**
    * 左サイドバーの開閉ボタンを押した (タイトルバー左端)。
    *

@@ -150,7 +150,7 @@ export function selectMoveTargets(
 /** お気に入り 1 件ぶん。 */
 export interface FavoriteViewModel {
   readonly favorite: Favorite;
-  /** 既定のお気に入り (Ctrl+T で開くもの) か。 */
+  /** 既定のお気に入り (エクスプローラーから開くときに使うもの) か。 */
   readonly isDefault: boolean;
   /** クリックで claude を起動するか (起動するものにだけ印を付ける)。 */
   readonly launchClaude: boolean;

@@ -198,13 +198,6 @@ export const GroupSection = memo(function GroupSection({
               リネーム
             </ContextMenu.Item>
 
-            <ContextMenu.Item
-              className="context-menu__item"
-              onSelect={() => emit({ type: 'tabs/tab-create-in-group-requested', groupId })}
-            >
-              新規タブを追加
-            </ContextMenu.Item>
-
             <ContextMenu.Separator className="context-menu__separator" />
 
             <ContextMenu.Item

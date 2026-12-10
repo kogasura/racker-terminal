@@ -24,8 +24,8 @@ export function makeCodeIs(e: KeyboardEvent): CodeIs {
 /**
  * キーとコマンドの対応表。
  *
- * **先頭から順に評価し、最初に match したものだけを採用する**ので並び順に意味がある
- * (Ctrl+Shift+T を Ctrl+T より先に置く)。
+ * **先頭から順に評価し、最初に match したものだけを採用する**。
+ * Ctrl+T (Shift なし) は奪わず、ターミナルへ流す。
  */
 const KEY_COMMANDS: readonly {
   readonly match: (e: KeyboardEvent, codeIs: CodeIs) => boolean;
@@ -48,14 +48,9 @@ const KEY_COMMANDS: readonly {
     }),
   },
   {
-    // Ctrl+Shift+T: 閉じたタブを復元 (Ctrl+T より先に判定すること)
+    // Ctrl+Shift+T: 閉じたタブを復元
     match: (e, codeIs) => e.shiftKey && codeIs('KeyT', 't'),
     command: () => ({ type: 'tabs/restore-requested' }),
-  },
-  {
-    // Ctrl+T: 既定タブを開く
-    match: (e, codeIs) => !e.shiftKey && codeIs('KeyT', 't'),
-    command: () => ({ type: 'tabs/spawn-default-requested' }),
   },
   {
     // Ctrl+Shift+B: 左サイドバーの表示 / 非表示

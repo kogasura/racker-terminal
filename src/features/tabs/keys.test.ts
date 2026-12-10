@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { tabCommandForKey } from './keys';
 
 // キーと コマンドの対応表。純粋関数なので DOM も store も要らない。
-// 判定順に意味がある (Ctrl+Shift+T を Ctrl+T より先に見る) ので、そこを固定する。
+// Ctrl+T (Shift なし) は奪わずターミナルへ流すので、そこも固定する。
 
 function key(init: Partial<KeyboardEvent> & { code?: string; key?: string }): KeyboardEvent {
   return {
@@ -31,13 +31,11 @@ describe('tabCommandForKey', () => {
     });
   });
 
-  it('Shift+T は復元、T は既定タブ（順序が入れ替わらない）', () => {
+  it('Shift+T は復元、T 単独は奪わない (ターミナルへ流す)', () => {
     expect(tabCommandForKey(key({ shiftKey: true, code: 'KeyT' }))).toEqual({
       type: 'tabs/restore-requested',
     });
-    expect(tabCommandForKey(key({ code: 'KeyT' }))).toEqual({
-      type: 'tabs/spawn-default-requested',
-    });
+    expect(tabCommandForKey(key({ code: 'KeyT' }))).toBeNull();
   });
 
   it('Shift+B → サイドバーの開閉、B 単独は奪わない (Claude Code が使う)', () => {
@@ -63,8 +61,8 @@ describe('tabCommandForKey', () => {
   });
 
   it('合成キー (e.code が空) は e.key でフォールバック判定する', () => {
-    expect(tabCommandForKey(key({ code: '', key: 't' }))).toEqual({
-      type: 'tabs/spawn-default-requested',
+    expect(tabCommandForKey(key({ shiftKey: true, code: '', key: 'T' }))).toEqual({
+      type: 'tabs/restore-requested',
     });
   });
 });

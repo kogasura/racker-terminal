@@ -408,8 +408,9 @@ export interface Settings {
    */
   transparency?: number;  // default: 1.0 (不透明)
   /**
-   * 既定として使うお気に入り ID。+ ボタン / Ctrl+T で spawn される。
-   * 未設定 or 該当 favorite が存在しない場合は plain Terminal タブを spawn。
+   * 既定として使うお気に入り ID。エクスプローラーの「Racker Terminal で開く」で、
+   * このお気に入りの設定を引き継いで指定フォルダを開く (spawnAtPath)。
+   * 未設定 or 該当 favorite が存在しない場合は plain タブを開く。
    * Phase 4 P-H で追加。
    */
   defaultFavoriteId?: string;
@@ -571,7 +572,7 @@ export interface AppState {
    * activeTabId が変わるときは常にこちらも同期する (syncGroupSelection)。
    *
    * 新規タブの行き先もこの値で決まる (resolveTabGroup)。再起動で選択が
-   * 別のグループへ移ると、そのまま Ctrl+T したときに意図しないグループへ
+   * 別のグループへ移ると、そのままタブを開いたときに意図しないグループへ
    * タブが入るため、これだけは persist 対象にしている。
    */
   activeGroupId: string | null;

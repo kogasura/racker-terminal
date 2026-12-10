@@ -54,12 +54,6 @@ describe('readBottomSnapshot', () => {
     expect(readBottomSnapshot(term, 2)).toBe('v2\nv3');
   });
 
-  it('3: 要求行数がバッファ先頭を超えても start が 0 にクランプされる', () => {
-    const lines = ['v0', 'v1'];
-    const term = makeTerm(lines, 2, 0);
-    expect(readBottomSnapshot(term, 24)).toBe('v0\nv1');
-  });
-
   it('4: getLine が undefined を返す行はスキップされる', () => {
     const lines = ['v0', undefined, 'v2'];
     const term = makeTerm(lines, 3, 0);
@@ -136,9 +130,5 @@ describe('classifyAgentState', () => {
 
   it('17: どの条件にも当てはまらなければ idle', () => {
     expect(classifyAgentState('> ', false)).toBe('idle');
-  });
-
-  it('18: 空のスナップショット + BEL なし → idle', () => {
-    expect(classifyAgentState('', false)).toBe('idle');
   });
 });

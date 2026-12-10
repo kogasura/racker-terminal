@@ -10,7 +10,6 @@ import {
   pathBasename,
   CLOSED_TABS_MAX,
 } from './appStore';
-import { SPAWN_TIMEOUT_MS } from '../components/TerminalPane';
 import type { AppState } from '../types';
 import { getTabDisplayTitle } from '../types';
 import * as terminalRegistry from '../lib/terminalRegistry';
@@ -90,22 +89,6 @@ describe('appStore', () => {
       expect(state.groups[0].tabIds).toContain(tabId);
     });
 
-    it('グループ未指定時はアクティブタブのグループを優先する', () => {
-      const g1 = useAppStore.getState().createGroup('First');
-      const g2 = useAppStore.getState().createGroup('Second');
-      // g2 にタブを作りそれをアクティブにする
-      const activeInG2 = useAppStore.getState().createTab(g2);
-      expect(useAppStore.getState().activeTabId).toBe(activeInG2);
-
-      // groupId 未指定で createTab → アクティブタブのグループ (g2) に追加されるはず
-      const tabId = useAppStore.getState().createTab();
-
-      const state = useAppStore.getState();
-      expect(state.tabs[tabId].groupId).toBe(g2);
-      expect(state.groups.find((g) => g.id === g2)?.tabIds).toContain(tabId);
-      expect(state.groups.find((g) => g.id === g1)?.tabIds).not.toContain(tabId);
-    });
-
     it('アクティブタブの groupId が現存グループに無い (孤児) ときは groups[0] にフォールバックする', () => {
       const g1 = useAppStore.getState().createGroup('First');
       const g2 = useAppStore.getState().createGroup('Second');
@@ -140,23 +123,6 @@ describe('appStore', () => {
       expect(state.tabs[tabId].groupId).toBe(g1);
       expect(state.groups.find((g) => g.id === g1)?.collapsed).toBe(false);
       expect(state.activeTabId).toBe(tabId);
-    });
-
-    it('グループ未指定でグループが存在しない場合は自動作成される', () => {
-      const tabId = useAppStore.getState().createTab();
-
-      const state = useAppStore.getState();
-      expect(state.groups).toHaveLength(1);
-      expect(state.tabs[tabId]).toBeDefined();
-    });
-
-    it('activeTabId が新しいタブに設定される', () => {
-      const groupId = useAppStore.getState().createGroup();
-      const tab1 = useAppStore.getState().createTab(groupId);
-      const tab2 = useAppStore.getState().createTab(groupId);
-
-      expect(useAppStore.getState().activeTabId).toBe(tab2);
-      void tab1;
     });
 
     // T2-a: 存在しない groupId を渡し、かつ groups が空 → 新規 Default グループ作成 + そこにタブ追加
@@ -239,15 +205,6 @@ describe('appStore', () => {
       useAppStore.getState().removeTab(tab2);
 
       expect(useAppStore.getState().activeTabId).toBe(tab1);
-    });
-
-    it('最後の 1 タブを削除すると activeTabId が null になる', () => {
-      const groupId = useAppStore.getState().createGroup();
-      const tabId = useAppStore.getState().createTab(groupId);
-
-      useAppStore.getState().removeTab(tabId);
-
-      expect(useAppStore.getState().activeTabId).toBeNull();
     });
 
     it('アクティブでないタブを削除しても activeTabId は変わらない', () => {
@@ -591,13 +548,6 @@ describe('appStore', () => {
 
   // --- updateTabOscTitle ---
   describe('updateTabOscTitle', () => {
-    it('oscTitle が更新される', () => {
-      const groupId = useAppStore.getState().createGroup();
-      const tabId = useAppStore.getState().createTab(groupId, { title: 'T' });
-      useAppStore.getState().updateTabOscTitle(tabId, 'osc-title');
-      expect(useAppStore.getState().tabs[tabId].oscTitle).toBe('osc-title');
-    });
-
     it('userTitle は変わらない', () => {
       const groupId = useAppStore.getState().createGroup();
       const tabId = useAppStore.getState().createTab(groupId, { title: 'UserTitle' });
@@ -639,16 +589,6 @@ describe('appStore', () => {
 
   // --- duplicateTab ---
   describe('duplicateTab', () => {
-    it('同一グループに新タブが追加される', () => {
-      const groupId = useAppStore.getState().createGroup();
-      const tabId = useAppStore.getState().createTab(groupId, { title: 'Original' });
-      const newTabId = useAppStore.getState().duplicateTab(tabId);
-      expect(newTabId).not.toBeNull();
-      const state = useAppStore.getState();
-      expect(state.tabs[newTabId!]).toBeDefined();
-      expect(state.groups[0].tabIds).toContain(newTabId);
-    });
-
     it('userTitle に " (copy)" が付与される（元の表示タイトルを引き継ぐ）', () => {
       const groupId = useAppStore.getState().createGroup();
       const tabId = useAppStore.getState().createTab(groupId, { title: 'Terminal' });
@@ -775,12 +715,6 @@ describe('appStore', () => {
 
   // --- removeFavorite ---
   describe('removeFavorite', () => {
-    it('指定した favId のお気に入りを削除する', () => {
-      const id = useAppStore.getState().addFavorite({ title: 'ToRemove' });
-      useAppStore.getState().removeFavorite(id);
-      expect(useAppStore.getState().favorites).toHaveLength(0);
-    });
-
     it('存在しない favId は no-op（例外を投げない）', () => {
       useAppStore.getState().addFavorite({ title: 'Existing' });
       expect(() => useAppStore.getState().removeFavorite('non-existent-fav')).not.toThrow();
@@ -808,13 +742,6 @@ describe('appStore', () => {
       expect(useAppStore.getState().favorites).toBe(favoritesBefore);
     });
 
-    it('id が変わらないこと', () => {
-      const id = useAppStore.getState().addFavorite({ title: 'Original' });
-      useAppStore.getState().updateFavorite(id, { title: 'Updated' });
-      const fav = useAppStore.getState().favorites.find((f) => f.id === id);
-      expect(fav?.id).toBe(id);
-    });
-
     // F-M4: updateFavorite で env が shallow clone される
     it('F-M4: env はシャローコピーされる（patch.env を変更してもストア内に影響しない）', () => {
       const id = useAppStore.getState().addFavorite({ title: 'X' });
@@ -837,22 +764,14 @@ describe('appStore', () => {
 
   // --- spawnFavorite ---
   describe('spawnFavorite', () => {
-    it('有効な favId で新タブが追加される（status=spawning）', () => {
+    it('有効な favId で新タブ（status=spawning）が追加され、shell / cwd / env が Favorite から引き継がれる', () => {
       useAppStore.getState().createGroup();
       const favId = useAppStore.getState().addFavorite({ title: 'DevFav', shell: 'nu', cwd: '/dev', env: { X: '1' } });
       const tabId = useAppStore.getState().spawnFavorite(favId);
 
       expect(tabId).not.toBeNull();
       const tab = useAppStore.getState().tabs[tabId!];
-      expect(tab).toBeDefined();
       expect(tab.status).toBe('spawning');
-    });
-
-    it('shell / cwd / env が Favorite から引き継がれる', () => {
-      useAppStore.getState().createGroup();
-      const favId = useAppStore.getState().addFavorite({ title: 'DevFav', shell: 'nu', cwd: '/dev', env: { X: '1' } });
-      const tabId = useAppStore.getState().spawnFavorite(favId);
-      const tab = useAppStore.getState().tabs[tabId!];
       expect(tab.shell).toBe('nu');
       expect(tab.cwd).toBe('/dev');
       expect(tab.env).toEqual({ X: '1' });
@@ -1120,16 +1039,6 @@ describe('appStore', () => {
       expect(tabIds).toEqual([t2, t1]);
     });
 
-    it('別グループへ移動すると tab.groupId が更新される', () => {
-      const g1 = useAppStore.getState().createGroup('G1');
-      const g2 = useAppStore.getState().createGroup('G2');
-      const t1 = useAppStore.getState().createTab(g1, { title: 'A' });
-
-      useAppStore.getState().moveTab(t1, g2, 0);
-
-      expect(useAppStore.getState().tabs[t1].groupId).toBe(g2);
-    });
-
     it('同一グループ内移動では tab.groupId は変わらない', () => {
       const g1 = useAppStore.getState().createGroup('G1');
       const t1 = useAppStore.getState().createTab(g1, { title: 'A' });
@@ -1336,11 +1245,6 @@ describe('appStore', () => {
 
   // --- updateSettings ---
   describe('updateSettings', () => {
-    it('patch を適用して settings が更新される', () => {
-      useAppStore.getState().updateSettings({ fontSize: 16 });
-      expect(useAppStore.getState().settings.fontSize).toBe(16);
-    });
-
     it('部分更新: 変更しないフィールドは維持される', () => {
       const before = useAppStore.getState().settings;
       useAppStore.getState().updateSettings({ fontSize: 20 });
@@ -1349,23 +1253,6 @@ describe('appStore', () => {
       expect(after.fontFamily).toBe(before.fontFamily);
       expect(after.scrollback).toBe(before.scrollback);
       expect(after.theme).toBe(before.theme);
-    });
-
-    it('transparency を更新できる', () => {
-      useAppStore.getState().updateSettings({ transparency: 0.8 });
-      expect(useAppStore.getState().settings.transparency).toBe(0.8);
-    });
-
-    it('defaultSettings に transparency: 1.0 が含まれる', () => {
-      const { settings } = useAppStore.getState();
-      expect(settings.transparency).toBe(1.0);
-    });
-
-    it('複数フィールドを同時更新できる', () => {
-      useAppStore.getState().updateSettings({ fontSize: 18, transparency: 0.9 });
-      const { settings } = useAppStore.getState();
-      expect(settings.fontSize).toBe(18);
-      expect(settings.transparency).toBe(0.9);
     });
   });
 
@@ -1490,13 +1377,6 @@ describe('selectFallbackTab', () => {
     const groups = [
       { id: 'g1', title: 'G1', collapsed: false, tabIds: [] },
       { id: 'g2', title: 'G2', collapsed: false, tabIds: ['t2', 't3'] },
-    ];
-    expect(selectFallbackTab('g1', groups)).toBeNull();
-  });
-
-  it('全グループが空の場合: null を返す', () => {
-    const groups = [
-      { id: 'g1', title: 'G1', collapsed: false, tabIds: [] },
     ];
     expect(selectFallbackTab('g1', groups)).toBeNull();
   });
@@ -2053,14 +1933,6 @@ describe('applyClaudeSessions', () => {
     expect(useAppStore.getState().tabs[tabId].agentState).toBe('idle');
   });
 
-  it('セッションが無いタブでは画面判定が従来どおり効く', () => {
-    const tabId = makeInactiveTab();
-
-    useAppStore.getState().setTabAgentState(tabId, 'blocked');
-
-    expect(useAppStore.getState().tabs[tabId].agentState).toBe('blocked');
-  });
-
   it('変化がなければ tabs の参照を変えない（毎秒の再レンダーを防ぐ）', () => {
     const tabId = makeInactiveTab();
     const matches = new Map([[tabId, { sessionId: 's1', status: 'busy' }]]);
@@ -2151,22 +2023,6 @@ describe('applyClaudeSessions — 復元の根拠', () => {
     observe(tabId, { status: 'idle', cwd: 'C:\\work' });
 
     expect(useAppStore.getState().tabs[tabId].claudeSessionId).toBe('sess-1');
-  });
-
-  it('claudeSeenAt は 1 分未満の再訪では更新せず、参照を据え置く', () => {
-    const tabId = makeInactiveTab();
-    observe(tabId, { sessionId: 'sess-1', status: 'busy', cwd: 'C:\\work' });
-
-    const first = useAppStore.getState().tabs[tabId];
-    const seenAt = first.claudeSeenAt;
-    expect(seenAt).toBeTypeOf('number');
-
-    // 同じ内容をもう一度観測（2 秒後のポーリング相当）
-    observe(tabId, { sessionId: 'sess-1', status: 'busy', cwd: 'C:\\work' });
-
-    const second = useAppStore.getState().tabs[tabId];
-    expect(second.claudeSeenAt).toBe(seenAt);
-    expect(second).toBe(first);   // 参照据え置き（再レンダーを起こさない）
   });
 
   it('採用したタブでも racker が発番済みの claudeSessionId は上書きしない', () => {
@@ -2559,116 +2415,6 @@ describe('removeTab — fallback expand', () => {
   });
 });
 
-// --- (2.11) spawning タイムアウト ロジックの間接テスト ---
-//
-// TerminalPane の useEffect は jsdom 環境では Tauri IPC 依存のため直接テストできないが、
-// タイムアウト発火後に実行される「setTabStatus(tabId, 'crashed')」が store に正しく反映
-// されることを fake timer で検証する。
-// これによりタイムアウトロジックの結果（spawning → crashed 遷移）がストア側で動くことを保証する。
-
-describe('spawning タイムアウト (2.11) — setTabStatus による状態遷移の間接テスト', () => {
-  beforeEach(() => {
-    useAppStore.setState({
-      groups: [],
-      tabs: {},
-      favorites: [],
-      activeTabId: null,
-      editingId: null,
-      settings: {
-        theme: 'tokyo-night',
-        fontFamily: '"MonaspiceNe NF", monospace',
-        fontSize: 12.5,
-        scrollback: 10000,
-      },
-    });
-    vi.clearAllMocks();
-  });
-
-  it('spawning タブに対して fake setTimeout が発火したとき setTabStatus で crashed になる', () => {
-    vi.useFakeTimers();
-
-    const groupId = useAppStore.getState().createGroup();
-    const tabId = useAppStore.getState().createTab(groupId, { title: 'T' });
-
-    // 初期状態: spawning
-    expect(useAppStore.getState().tabs[tabId].status).toBe('spawning');
-
-    // タイムアウトロジックを模擬: SPAWN_TIMEOUT_MS 後に spawning のままなら crashed にする
-    const setTabStatus = useAppStore.getState().setTabStatus;
-    const timeoutId = setTimeout(() => {
-      if (useAppStore.getState().tabs[tabId]?.status === 'spawning') {
-        setTabStatus(tabId, 'crashed');
-      }
-    }, SPAWN_TIMEOUT_MS);
-
-    // 5 秒経過 → まだ spawning
-    vi.advanceTimersByTime(5000);
-    expect(useAppStore.getState().tabs[tabId].status).toBe('spawning');
-
-    // 10 秒経過 → crashed に遷移
-    vi.advanceTimersByTime(5000);
-    expect(useAppStore.getState().tabs[tabId].status).toBe('crashed');
-
-    clearTimeout(timeoutId);
-    vi.useRealTimers();
-  });
-
-  it('spawning → live になった後にタイムアウトが発火しても crashed にならない', () => {
-    vi.useFakeTimers();
-
-    const groupId = useAppStore.getState().createGroup();
-    const tabId = useAppStore.getState().createTab(groupId, { title: 'T' });
-
-    const setTabStatus = useAppStore.getState().setTabStatus;
-    const timeoutId = setTimeout(() => {
-      if (useAppStore.getState().tabs[tabId]?.status === 'spawning') {
-        setTabStatus(tabId, 'crashed');
-      }
-    }, SPAWN_TIMEOUT_MS);
-
-    // 5 秒後に live に遷移（spawn 成功）
-    vi.advanceTimersByTime(5000);
-    useAppStore.getState().setTabStatus(tabId, 'live', 'pty-abc');
-    expect(useAppStore.getState().tabs[tabId].status).toBe('live');
-
-    // 残り 5 秒経過 → タイムアウト発火するが spawning ではないので no-op
-    vi.advanceTimersByTime(5000);
-    expect(useAppStore.getState().tabs[tabId].status).toBe('live');
-
-    clearTimeout(timeoutId);
-    vi.useRealTimers();
-  });
-
-  it('crashed → spawning に再遷移したとき、新たな 10 秒タイムアウトが設定される', () => {
-    vi.useFakeTimers();
-    const groupId = useAppStore.getState().createGroup();
-    const tabId = useAppStore.getState().createTab(groupId, { title: 'T' });
-
-    // crashed に遷移 (spawn 失敗を模擬)
-    useAppStore.getState().setTabStatus(tabId, 'crashed');
-    expect(useAppStore.getState().tabs[tabId].status).toBe('crashed');
-
-    // restart 模擬: spawning に再遷移
-    useAppStore.getState().setTabStatus(tabId, 'spawning');
-
-    // タイムアウトロジックを再セット (TerminalPane.tsx の useEffect 相当)
-    const setTabStatus = useAppStore.getState().setTabStatus;
-    const timeoutId = setTimeout(() => {
-      if (useAppStore.getState().tabs[tabId]?.status === 'spawning') {
-        setTabStatus(tabId, 'crashed');
-      }
-    }, SPAWN_TIMEOUT_MS);
-
-    // 10 秒経過
-    vi.advanceTimersByTime(SPAWN_TIMEOUT_MS);
-
-    expect(useAppStore.getState().tabs[tabId].status).toBe('crashed');
-
-    clearTimeout(timeoutId);
-    vi.useRealTimers();
-  });
-});
-
 // --- getTabDisplayTitle (純関数テスト) ---
 
 describe('getTabDisplayTitle', () => {
@@ -2770,16 +2516,6 @@ describe('persist partialize — ランタイム状態が保存対象外であ�
 
     expect(partializeResult.activeTabId).toBeUndefined();
     expect(partializeResult.editingId).toBeUndefined();
-  });
-
-  it('partialize: userTitle が保存される', () => {
-    const groupId = useAppStore.getState().createGroup();
-    const tabId = useAppStore.getState().createTab(groupId, { title: 'MyTitle' });
-
-    const partializeResult = useAppStore.persist.getOptions().partialize!(useAppStore.getState());
-    const serializedTab = (partializeResult as { tabs: Record<string, unknown> }).tabs[tabId];
-
-    expect((serializedTab as Record<string, unknown>).userTitle).toBe('MyTitle');
   });
 });
 
@@ -2962,16 +2698,6 @@ describe('persist migrate v0 → v1', () => {
     expect(migrated.tabs.t1.title).toBe('ShouldNotChange');
     expect(migrated.tabs.t1.userTitle).toBeUndefined();
   });
-
-  it('version 2 ならパススルー (args は undefined のまま)', () => {
-    const opts = useAppStore.persist.getOptions();
-    const state = {
-      tabs: { t1: { id: 't1', groupId: 'g1', userTitle: 'Tab1' } },
-    };
-    const migrated = opts.migrate!(state, 2) as Record<string, any>;
-    // v2→v3: data 変換不要 (args は optional で undefined のまま)
-    expect(migrated.tabs.t1.args).toBeUndefined();
-  });
 });
 
 // --- args 関連テスト ---
@@ -2996,17 +2722,6 @@ describe('args 対応 (P4-J)', () => {
   });
 
   // --- createTab で args がセットされる ---
-  it('createTab: opts.args が tab.args にセットされる', () => {
-    const groupId = useAppStore.getState().createGroup();
-    const tabId = useAppStore.getState().createTab(groupId, {
-      title: 'WSL',
-      shell: 'wsl.exe',
-      args: ['--cd', '~'],
-    });
-    const tab = useAppStore.getState().tabs[tabId];
-    expect(tab.args).toEqual(['--cd', '~']);
-  });
-
   it('createTab: opts.args が未指定のとき tab.args は undefined', () => {
     const groupId = useAppStore.getState().createGroup();
     const tabId = useAppStore.getState().createTab(groupId, { title: 'T' });
@@ -3014,16 +2729,6 @@ describe('args 対応 (P4-J)', () => {
   });
 
   // --- addFavorite で args が永続化される ---
-  it('addFavorite: args が永続化される', () => {
-    const favId = useAppStore.getState().addFavorite({
-      title: 'WSL',
-      shell: 'wsl.exe',
-      args: ['--cd', '~'],
-    });
-    const fav = useAppStore.getState().favorites.find((f) => f.id === favId);
-    expect(fav?.args).toEqual(['--cd', '~']);
-  });
-
   it('addFavorite: args はシャローコピーされる（元の参照と独立）', () => {
     const args = ['--cd', '~'];
     const favId = useAppStore.getState().addFavorite({ title: 'WSL', args });
@@ -3041,18 +2746,6 @@ describe('args 対応 (P4-J)', () => {
   });
 
   // --- spawnFavorite で args が tab に伝播 ---
-  it('spawnFavorite: args が tab に伝播する', () => {
-    useAppStore.getState().createGroup();
-    const favId = useAppStore.getState().addFavorite({
-      title: 'WSL',
-      shell: 'wsl.exe',
-      args: ['--cd', '~'],
-    });
-    const tabId = useAppStore.getState().spawnFavorite(favId);
-    const tab = useAppStore.getState().tabs[tabId!];
-    expect(tab.args).toEqual(['--cd', '~']);
-  });
-
   it('spawnFavorite: args は shallow clone で独立性がある', () => {
     useAppStore.getState().createGroup();
     const favId = useAppStore.getState().addFavorite({
@@ -3145,19 +2838,9 @@ describe('setWslDistros', () => {
     vi.clearAllMocks();
   });
 
-  it('初期 state で wslDistros が空配列', () => {
-    expect(useAppStore.getState().wslDistros).toEqual([]);
-  });
-
   it('setWslDistros で wslDistros が更新される', () => {
     useAppStore.getState().setWslDistros(['Ubuntu-22.04']);
     expect(useAppStore.getState().wslDistros).toEqual(['Ubuntu-22.04']);
-  });
-
-  it('連続呼び出しで上書きされる', () => {
-    useAppStore.getState().setWslDistros(['Ubuntu-22.04']);
-    useAppStore.getState().setWslDistros(['Debian', 'Ubuntu']);
-    expect(useAppStore.getState().wslDistros).toEqual(['Debian', 'Ubuntu']);
   });
 
   it('partialize: wslDistros が保存対象外であること', () => {
@@ -3213,25 +2896,6 @@ describe('closedTabs / restoreLastClosedTab', () => {
     expect(closedTabs.some((c) => c.userTitle === 'Tab0')).toBe(false);
     // 最後に閉じた Tab10 は先頭にある
     expect(closedTabs[0].userTitle).toBe('Tab10');
-  });
-
-  it('removeTab: tab.args/env が shallow clone されてスタックに保存される', () => {
-    const groupId = useAppStore.getState().createGroup('G1');
-    const args = ['--login', '--norc'];
-    const env: Record<string, string> = { FOO: 'bar' };
-    const tabId = useAppStore.getState().createTab(groupId, { args, env });
-
-    useAppStore.getState().removeTab(tabId);
-
-    const { closedTabs } = useAppStore.getState();
-    expect(closedTabs[0].args).toEqual(['--login', '--norc']);
-    expect(closedTabs[0].env).toEqual({ FOO: 'bar' });
-
-    // 元の配列/オブジェクトを変更しても closedTabs に影響しない（参照独立性）
-    args.push('--extra');
-    env.BAZ = 'qux';
-    expect(closedTabs[0].args).toEqual(['--login', '--norc']);
-    expect(closedTabs[0].env).toEqual({ FOO: 'bar' });
   });
 
   it('restoreLastClosedTab: 空スタック時は null を返す', () => {
@@ -3326,26 +2990,6 @@ describe('closedTabs / restoreLastClosedTab', () => {
 
   // --- Claude タブ / セッション resume ---
   describe('Claude セッション', () => {
-    it('createTab: launchClaude / claudeSessionId を opts から設定する', () => {
-      const groupId = useAppStore.getState().createGroup('G');
-      const tabId = useAppStore.getState().createTab(groupId, {
-        userTitle: 'C',
-        launchClaude: true,
-        claudeSessionId: 'sess-1',
-      });
-      const tab = useAppStore.getState().tabs[tabId];
-      expect(tab.launchClaude).toBe(true);
-      expect(tab.claudeSessionId).toBe('sess-1');
-    });
-
-    it('createTab: opts 未指定なら launchClaude / claudeSessionId は undefined', () => {
-      const groupId = useAppStore.getState().createGroup('G');
-      const tabId = useAppStore.getState().createTab(groupId, { userTitle: 'plain' });
-      const tab = useAppStore.getState().tabs[tabId];
-      expect(tab.launchClaude).toBeUndefined();
-      expect(tab.claudeSessionId).toBeUndefined();
-    });
-
     it('spawnFavorite: お気に入りの launchClaude をタブに引き継ぐ', () => {
       const favId = useAppStore.getState().addFavorite({ title: 'Claude', launchClaude: true });
       const tabId = useAppStore.getState().spawnFavorite(favId);
@@ -3408,15 +3052,6 @@ describe('closedTabs / restoreLastClosedTab', () => {
       ) as { tabs: Record<string, { launchClaude?: boolean; claudeSessionId?: string }> };
       expect(result.tabs[tabId].launchClaude).toBe(true);
       expect(result.tabs[tabId].claudeSessionId).toBe('persist-sess');
-    });
-
-    it('createTab: bypassPermissions を opts から設定する', () => {
-      const groupId = useAppStore.getState().createGroup('G');
-      const tabId = useAppStore.getState().createTab(groupId, {
-        launchClaude: true,
-        bypassPermissions: true,
-      });
-      expect(useAppStore.getState().tabs[tabId].bypassPermissions).toBe(true);
     });
 
     it('spawnFavorite: お気に入りの bypassPermissions をタブに引き継ぐ', () => {

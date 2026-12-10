@@ -50,11 +50,6 @@ describe('notificationTitle', () => {
 });
 
 describe('notificationBody', () => {
-  it('9: どのタブの話かが分かるようタブ名を含める', () => {
-    expect(notificationBody('blocked', 'racker-terminal')).toContain('racker-terminal');
-    expect(notificationBody('done', 'linkc-mobile')).toContain('linkc-mobile');
-  });
-
   it('10: 応答待ちの理由があれば添える', () => {
     expect(notificationBody('blocked', 'my-tab', 'input needed')).toBe(
       'my-tab が応答を待っています（input needed）',

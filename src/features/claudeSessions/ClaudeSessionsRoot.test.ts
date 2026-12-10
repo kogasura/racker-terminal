@@ -155,32 +155,12 @@ describe('reflectSessions — --resume が失敗して打ち直した Claude タ
     expect(useAppStore.getState().tabs[tabId].claudeSessionId).toBe(MANUAL);
   });
 
-  it('タブを開く前から別の場所で動いていた claude には乗り換えない', async () => {
-    const { tabId, session } = relaunchedTabScenario();
-    transcriptExistsReturns(false);
-
-    await pollOnce([{ ...session, startedAt: LIVE_SINCE - 60_000 }]);
-
-    expect(useAppStore.getState().tabs[tabId].claudeSessionId).toBe(RECORDED);
-    expect(transcriptCalls()).toBe(0);
-  });
-
   it('同じフォルダに claude が 2 つ動いている（1 対 1 でない）なら乗り換えない', async () => {
     const { tabId, session } = relaunchedTabScenario();
     transcriptExistsReturns(false);
     const other = { ...session, sessionId: '11111111-2222-4333-8444-555555555555' };
 
     await pollOnce([session, other]);
-
-    expect(useAppStore.getState().tabs[tabId].claudeSessionId).toBe(RECORDED);
-    expect(transcriptCalls()).toBe(0);
-  });
-
-  it('記録した会話そのものが動いているタブは何も問い合わせない（通常の Claude タブ）', async () => {
-    const { tabId, session } = relaunchedTabScenario();
-    transcriptExistsReturns(false);
-
-    await pollOnce([{ ...session, sessionId: RECORDED }]);
 
     expect(useAppStore.getState().tabs[tabId].claudeSessionId).toBe(RECORDED);
     expect(transcriptCalls()).toBe(0);

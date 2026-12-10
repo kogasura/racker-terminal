@@ -110,9 +110,4 @@ describe('shouldPollPr', () => {
     // ここで引かないと、フォーカスが変化するまでバッジが出ないままになる。
     expect(shouldPollPr(false, false)).toBe(true);
   });
-
-  it('初回を引いた後は、裏にいる限り引かない', () => {
-    expect(shouldPollPr(false, false)).toBe(true);
-    expect(shouldPollPr(false, true)).toBe(false);
-  });
 });

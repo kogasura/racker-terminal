@@ -198,6 +198,16 @@ const STAGE2_PALETTE_VARS = {
 };
 
 describe('第 1 段との互換', () => {
+  // Tokyo Night の値は、従来の variables.css・スタイルの直書き・terminalRegistry.ts から写したもの。
+  // ui: bg → --group-header-bg / --title-bar-bg / --terminal-bg の rgba(26, 27, 38)、
+  //   bgSidebar → --sidebar-bg、bgElevated → --sidebar-bg-elevated、
+  //   bgHover / bgActive → --tab-item-bg-hover / --tab-item-bg-active、fg → --sidebar-fg / --title-bar-fg、
+  //   fgMuted / fgDim → --status-bar-fg / --status-bar-fg-dim、border → --sidebar-border、
+  //   borderStrong → --panel-divider、accent → --focus-ring、
+  //   danger / warning / success → --status-crashed / --status-spawning / --status-live、
+  //   agentBlocked / agentWorking → --agent-blocked / --agent-working
+  // terminal: background は DEFAULT_BG。cursorAccent と selectionBackground は従来は未指定で、
+  //   xterm の既定（カーソル上の文字は黒、不透明な選択色は 30% で重ねる）と同じ見た目にした値
   it.each(STAGE1_PALETTE_THEMES.map((t, i) => [t.id, t, i] as const))(
     '%s: 配色だけの組み込みテーマの値が第 1 段から変わらない',
     (_id, expected, index) => {

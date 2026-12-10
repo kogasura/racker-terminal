@@ -7,11 +7,6 @@ function Boom(): never {
   throw new Error('描画に失敗するテスト用の例外');
 }
 
-/** 無限再レンダーを模した「更新深度超過」。React はこれも例外として投げる。 */
-function ThrowsUpdateDepth(): never {
-  throw new Error('Maximum update depth exceeded');
-}
-
 describe('ErrorBoundary', () => {
   beforeEach(() => {
     // React が投げるエラーを console に出すのでテスト出力を汚さないよう抑制する
@@ -32,7 +27,8 @@ describe('ErrorBoundary', () => {
     expect(container.textContent).toContain('正常な中身');
   });
 
-  it('描画時の例外を受け止めてメッセージを表示する（白画面にしない）', () => {
+  // 無限再レンダー（更新深度超過, #73）も React からは普通の例外として届くので、ここと同じ道筋で受け止める。
+  it('描画時の例外を受け止め、メッセージ・スタック・コンポーネント・操作ボタンを出す（白画面にしない）', () => {
     const { container } = render(
       <ErrorBoundary>
         <Boom />
@@ -40,35 +36,10 @@ describe('ErrorBoundary', () => {
     );
     expect(container.textContent).toContain('アプリの描画に失敗しました');
     expect(container.textContent).toContain('描画に失敗するテスト用の例外');
-  });
-
-  it('スタックとコンポーネント情報も出す', () => {
-    const { container } = render(
-      <ErrorBoundary>
-        <Boom />
-      </ErrorBoundary>,
-    );
     expect(container.textContent).toContain('スタック');
     expect(container.textContent).toContain('コンポーネント');
     // Boom がスタックに現れること（どこで落ちたか分かること）
     expect(container.textContent).toContain('Boom');
-  });
-
-  it('無限再レンダー（更新深度超過）も受け止める', () => {
-    const { container } = render(
-      <ErrorBoundary>
-        <ThrowsUpdateDepth />
-      </ErrorBoundary>,
-    );
-    expect(container.textContent).toContain('Maximum update depth exceeded');
-  });
-
-  it('再読み込みボタンとコピーボタンを出す', () => {
-    const { container } = render(
-      <ErrorBoundary>
-        <Boom />
-      </ErrorBoundary>,
-    );
     const labels = [...container.querySelectorAll('button')].map((b) => b.textContent);
     expect(labels).toContain('コピー');
     expect(labels).toContain('再読み込み');

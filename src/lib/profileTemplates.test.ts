@@ -20,22 +20,12 @@ describe('buildProfileTemplates', () => {
     expect(ids).toContain('nushell');
   });
 
-  it('Ubuntu-22.04 1 件で WSL エントリ 1 件 + 静的 5 件 = 6 件', () => {
-    const templates = buildProfileTemplates(['Ubuntu-22.04']);
-    expect(templates).toHaveLength(6);
-  });
-
   it('WSL エントリが先頭に来ること', () => {
     const templates = buildProfileTemplates(['Ubuntu-22.04']);
     expect(templates[0].id).toBe('wsl-Ubuntu-22.04');
     expect(templates[0].label).toBe('WSL: Ubuntu-22.04');
     expect(templates[0].title).toBe('Ubuntu-22.04');
     expect(templates[0].shell).toBe('wsl.exe');
-  });
-
-  it('WSL エントリの args が [-d, distro, --cd, ~] であること', () => {
-    const templates = buildProfileTemplates(['Ubuntu-22.04']);
-    expect(templates[0].args).toEqual(['-d', 'Ubuntu-22.04', '--cd', '~']);
   });
 
   it('複数 distro で WSL 2 件が順序通り先頭に来る', () => {
@@ -53,39 +43,16 @@ describe('buildProfileTemplates', () => {
     expect(templates[1].args).toEqual(['-d', 'Debian', '--cd', '~']);
   });
 
-  it('静的テンプレの args が正しい (pwsh5)', () => {
-    const templates = buildProfileTemplates([]);
-    const pwsh5 = findTemplate(templates, 'pwsh5');
-    expect(pwsh5).not.toBeNull();
-    expect(pwsh5!.args).toEqual(['-NoLogo']);
-  });
-
-  it('静的テンプレの args が正しい (pwsh7)', () => {
-    const templates = buildProfileTemplates([]);
-    const pwsh7 = findTemplate(templates, 'pwsh7');
-    expect(pwsh7).not.toBeNull();
-    expect(pwsh7!.args).toEqual(['-NoLogo']);
-  });
-
-  it('静的テンプレの args が正しい (gitbash)', () => {
-    const templates = buildProfileTemplates([]);
-    const gitbash = findTemplate(templates, 'gitbash');
-    expect(gitbash).not.toBeNull();
-    expect(gitbash!.args).toEqual(['--login', '-i']);
-  });
-
-  it('静的テンプレの args が undefined (cmd)', () => {
-    const templates = buildProfileTemplates([]);
-    const cmd = findTemplate(templates, 'cmd');
-    expect(cmd).not.toBeNull();
-    expect(cmd!.args).toBeUndefined();
-  });
-
-  it('静的テンプレの args が undefined (nushell)', () => {
-    const templates = buildProfileTemplates([]);
-    const nushell = findTemplate(templates, 'nushell');
-    expect(nushell).not.toBeNull();
-    expect(nushell!.args).toBeUndefined();
+  it.each([
+    ['pwsh5', ['-NoLogo']],
+    ['pwsh7', ['-NoLogo']],
+    ['gitbash', ['--login', '-i']],
+    ['cmd', undefined],
+    ['nushell', undefined],
+  ])('静的テンプレの args が正しい (%s)', (id, args) => {
+    const tpl = findTemplate(buildProfileTemplates([]), id);
+    expect(tpl).not.toBeNull();
+    expect(tpl!.args).toEqual(args);
   });
 });
 
@@ -110,23 +77,11 @@ describe('findTemplate', () => {
 });
 
 describe('buildProfileTemplates 整合性', () => {
-  it('各エントリで shell が空文字列でない', () => {
+  it('各エントリで shell / title / label が空文字列でない', () => {
     const templates = buildProfileTemplates(['Ubuntu-22.04']);
     for (const tpl of templates) {
       expect(tpl.shell.length, `${tpl.id}.shell が空`).toBeGreaterThan(0);
-    }
-  });
-
-  it('各エントリで title が空文字列でない', () => {
-    const templates = buildProfileTemplates(['Ubuntu-22.04']);
-    for (const tpl of templates) {
       expect(tpl.title.length, `${tpl.id}.title が空`).toBeGreaterThan(0);
-    }
-  });
-
-  it('各エントリで label が空文字列でない', () => {
-    const templates = buildProfileTemplates(['Ubuntu-22.04']);
-    for (const tpl of templates) {
       expect(tpl.label.length, `${tpl.id}.label が空`).toBeGreaterThan(0);
     }
   });

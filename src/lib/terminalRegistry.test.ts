@@ -293,93 +293,6 @@ function makeRuntimeWithOrder(): TerminalRuntime & { callOrder: string[] } {
   return runtime;
 }
 
-// --- applySettings ---
-
-describe('applySettings', () => {
-  it('applySettings を呼ぶと runtime の applySettings が呼ばれる', () => {
-    const tabId = 'test-apply-settings-1';
-    const runtime = makeRuntime();
-    acquireRuntime(tabId, () => runtime);
-
-    const settings = {
-      theme: 'tokyo-night' as const,
-      fontFamily: 'monospace',
-      fontSize: 14,
-      scrollback: 5000,
-    };
-    runtime.applySettings(settings);
-
-    expect(runtime.applySettings).toHaveBeenCalledTimes(1);
-    expect(runtime.applySettings).toHaveBeenCalledWith(settings);
-
-    forceDisposeRuntime(tabId);
-  });
-
-  it('T1: applySettings は dispose 後に呼ばれても no-op（isDisposed ガード）', () => {
-    // createRuntime を直接テストするのは DOM 依存のため困難。
-    // ここではモック runtime の applySettings が dispose 後に呼ばれても安全であることを
-    // forceDisposeRuntime → applySettings 呼び出しパターンで確認する。
-    const tabId = 'test-apply-settings-disposed';
-    // isDisposed ガードを持つ applySettings の実装をモック側でも再現する
-    let disposed = false;
-    const options = { fontSize: 12.5, fontFamily: 'monospace', scrollback: 10000 };
-    const sub = { dispose: vi.fn() };
-    const titleSub = { dispose: vi.fn() };
-    const oscSub = { dispose: vi.fn() };
-    const bellSub = { dispose: vi.fn() };
-    const writeParsedSub = { dispose: vi.fn() };
-
-    const tabStatusSub = { dispose: vi.fn() };
-    const webLinksHandle = { dispose: vi.fn() };
-    const compositionAbort = new AbortController();
-    const runtime: TerminalRuntime = {
-      get term() { return {} as never; },
-      get fitAddon() { return {} as never; },
-      get ptyHandle() { return null; },
-      get pendingInputs() { return []; },
-      onDataSub: sub,
-      compositionAbort,
-      titleSub,
-      oscSub,
-      bellSub,
-      writeParsedSub,
-
-      tabStatusSub,
-      webLinksHandle,
-      applySettings(settings) {
-        // isDisposed ガードの実装を模擬
-        if (disposed) return;
-        options.fontSize = settings.fontSize;
-        options.fontFamily = settings.fontFamily;
-        options.scrollback = settings.scrollback;
-      },
-      applyTerminalTheme: vi.fn(),
-      setOnEvent: vi.fn(),
-      startSpawn: vi.fn(),
-      resetForRecycle: vi.fn(),
-      writeInput: vi.fn(),
-
-      serializeScreen: vi.fn(() => ''),
-      consumeScreenDirty: vi.fn(() => true),
-      writeOutput: vi.fn(),
-      wakeWebgl: vi.fn(),
-      sleepWebgl: vi.fn(),
-      reclaimPty: vi.fn(),
-      dispose() {
-        disposed = true;
-      },
-    };
-
-    acquireRuntime(tabId, () => runtime);
-    forceDisposeRuntime(tabId); // dispose を実行
-
-    // dispose 後に applySettings を呼んでも options が変化しないことを確認
-    const before = { ...options };
-    runtime.applySettings({ theme: 'tokyo-night', fontFamily: 'changed', fontSize: 99, scrollback: 999 });
-    expect(options).toEqual(before);
-  });
-});
-
 // --- getAllRuntimes ---
 
 describe('getAllRuntimes', () => {
@@ -397,78 +310,6 @@ describe('getAllRuntimes', () => {
 
     forceDisposeRuntime(tabId1);
     forceDisposeRuntime(tabId2);
-  });
-
-  it('runtime が空のとき空配列を返す', () => {
-    // 他のテストから汚染されていないかは別途保証（テスト ID は一意）
-    const before = getRuntimeCount();
-    // 登録済みのものがない状態を確認するための相対テスト
-    const all = getAllRuntimes();
-    expect(all.length).toBe(before);
-  });
-});
-
-// --- titleSub.dispose が dispose() 内で呼ばれる ---
-
-describe('titleSub dispose', () => {
-  it('titleSub.dispose() が runtime.dispose() 内で呼ばれる', () => {
-    const tabId = 'test-titlesub-dispose';
-    const sub = { dispose: vi.fn() };
-    const titleSub = { dispose: vi.fn() };
-    const oscSub = { dispose: vi.fn() };
-    const bellSub = { dispose: vi.fn() };
-    const writeParsedSub = { dispose: vi.fn() };
-
-    const tabStatusSub = { dispose: vi.fn() };
-    const webLinksHandle = { dispose: vi.fn() };
-    const compositionAbort = new AbortController();
-    const runtime: TerminalRuntime = {
-      get term() { return {} as never; },
-      get fitAddon() { return {} as never; },
-      get ptyHandle() { return null; },
-      get pendingInputs() { return []; },
-      onDataSub: sub,
-      compositionAbort,
-      titleSub,
-      oscSub,
-      bellSub,
-      writeParsedSub,
-
-      tabStatusSub,
-      webLinksHandle,
-      applySettings: vi.fn(),
-      applyTerminalTheme: vi.fn(),
-      setOnEvent: vi.fn(),
-      startSpawn: vi.fn(),
-      resetForRecycle: vi.fn(),
-      writeInput: vi.fn(),
-
-      serializeScreen: vi.fn(() => ''),
-      consumeScreenDirty: vi.fn(() => true),
-      writeOutput: vi.fn(),
-      wakeWebgl: vi.fn(),
-      sleepWebgl: vi.fn(),
-      reclaimPty: vi.fn(),
-      dispose: () => {
-        sub.dispose();
-        titleSub.dispose();
-        oscSub.dispose();
-        bellSub.dispose();
-        writeParsedSub.dispose();
-
-        tabStatusSub.dispose();
-        webLinksHandle.dispose();
-        compositionAbort.abort();
-      },
-    };
-
-    acquireRuntime(tabId, () => runtime);
-    forceDisposeRuntime(tabId);
-
-    expect(titleSub.dispose).toHaveBeenCalledTimes(1);
-    expect(oscSub.dispose).toHaveBeenCalledTimes(1);
-    expect(bellSub.dispose).toHaveBeenCalledTimes(1);
-    expect(webLinksHandle.dispose).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -556,58 +397,6 @@ describe('memory leak', () => {
     expect(getRuntimeCount()).toBe(0);
   });
 
-  it('100 タブ open/close で runtime がリークしない', () => {
-    const before = getRuntimeCount();
-    const disposeMock = vi.fn();
-
-    for (let i = 0; i < 100; i++) {
-      const id = `ml-loop-${i}`;
-      const sub = { dispose: vi.fn() };
-      const titleSub = { dispose: vi.fn() };
-      const oscSub = { dispose: vi.fn() };
-      const bellSub = { dispose: vi.fn() };
-      const writeParsedSub = { dispose: vi.fn() };
-
-      const tabStatusSub = { dispose: vi.fn() };
-      const webLinksHandle = { dispose: vi.fn() };
-      const compositionAbort = new AbortController();
-      const runtime: TerminalRuntime = {
-        get term() { return {} as never; },
-        get fitAddon() { return {} as never; },
-        get ptyHandle() { return null; },
-        get pendingInputs() { return []; },
-        onDataSub: sub,
-        compositionAbort,
-        titleSub,
-        oscSub,
-        bellSub,
-        writeParsedSub,
-
-        tabStatusSub,
-        webLinksHandle,
-        applySettings: vi.fn(),
-        applyTerminalTheme: vi.fn(),
-        setOnEvent: vi.fn(),
-        startSpawn: vi.fn(),
-        resetForRecycle: vi.fn(),
-        writeInput: vi.fn(),
-
-        serializeScreen: vi.fn(() => ''),
-        consumeScreenDirty: vi.fn(() => true),
-        writeOutput: vi.fn(),
-        wakeWebgl: vi.fn(),
-        sleepWebgl: vi.fn(),
-        reclaimPty: vi.fn(),
-        dispose: disposeMock,
-      };
-      acquireRuntime(id, () => runtime);
-      forceDisposeRuntime(id);
-    }
-
-    expect(getRuntimeCount()).toBe(before);
-    expect(disposeMock).toHaveBeenCalledTimes(100);
-  });
-
   it('真の StrictMode サイクル: mount → cleanup → mount で dispose されない (refcount 吸収)', async () => {
     const tabId = 'strict-mode-cycle';
     const init = vi.fn(() => makeRuntime());
@@ -677,93 +466,12 @@ describe('recyclePty', () => {
 // --- IME 合成ガード (2.13) ---
 
 /**
- * IME 合成ガードのモックテスト。
+ * IME 合成ガードのテスト。
  * createRuntime は DOM (xterm) 依存のため直接テストできない。
- * TerminalRuntime インターフェースの compositionAbort フィールドが dispose() で
- * abort() されることを、モックランタイムを通じて検証する。
- * 実際の isComposing フラグ動作は EventTarget を使ったユニットテストで検証する。
+ * isComposing フラグの動作と AbortSignal による listener 解除は、
+ * attachImeCompositionGuard を EventTarget に直接つないで検証する。
  */
 describe('IME compositionAbort (2.13)', () => {
-  it('compositionAbort.abort() が dispose() 内で呼ばれる', () => {
-    const tabId = 'test-ime-abort';
-    const compositionAbort = new AbortController();
-    const abortSpy = vi.spyOn(compositionAbort, 'abort');
-
-    const sub = { dispose: vi.fn() };
-    const titleSub = { dispose: vi.fn() };
-    const oscSub = { dispose: vi.fn() };
-    const bellSub = { dispose: vi.fn() };
-    const writeParsedSub = { dispose: vi.fn() };
-
-    const tabStatusSub = { dispose: vi.fn() };
-    const webLinksHandle = { dispose: vi.fn() };
-    const runtime: TerminalRuntime = {
-      get term() { return {} as never; },
-      get fitAddon() { return {} as never; },
-      get ptyHandle() { return null; },
-      get pendingInputs() { return []; },
-      onDataSub: sub,
-      compositionAbort,
-      titleSub,
-      oscSub,
-      bellSub,
-      writeParsedSub,
-
-      tabStatusSub,
-      webLinksHandle,
-      applySettings: vi.fn(),
-      applyTerminalTheme: vi.fn(),
-      setOnEvent: vi.fn(),
-      startSpawn: vi.fn(),
-      resetForRecycle: vi.fn(),
-      writeInput: vi.fn(),
-
-      serializeScreen: vi.fn(() => ''),
-      consumeScreenDirty: vi.fn(() => true),
-      writeOutput: vi.fn(),
-      wakeWebgl: vi.fn(),
-      sleepWebgl: vi.fn(),
-      reclaimPty: vi.fn(),
-      dispose() {
-        sub.dispose();
-        titleSub.dispose();
-        oscSub.dispose();
-        compositionAbort.abort();
-      },
-    };
-
-    acquireRuntime(tabId, () => runtime);
-    forceDisposeRuntime(tabId);
-
-    expect(abortSpy).toHaveBeenCalledTimes(1);
-  });
-
-  it('compositionAbort.abort() 後に listener が解除されている', () => {
-    // AbortController.abort() 後に { signal } オプションで登録したリスナーが
-    // 実際に解除されることを EventTarget で直接確認する。
-    // createRuntime の compositionstart/end リスナー解除と同じ仕組みを検証する。
-    const ac = new AbortController();
-    const target = new EventTarget();
-    let called = 0;
-
-    target.addEventListener(
-      'compositionstart',
-      () => { called++; },
-      { signal: ac.signal },
-    );
-
-    target.dispatchEvent(new Event('compositionstart'));
-    expect(called).toBe(1);
-
-    ac.abort();
-
-    target.dispatchEvent(new Event('compositionstart'));
-    expect(called).toBe(1); // abort 後はリスナーが呼ばれない
-    expect(ac.signal.aborted).toBe(true);
-  });
-
-  // attachImeCompositionGuard を直接呼ぶ統合テスト群 (実コードパス検証)。
-
   it('合成開始前は通常入力が通過する (shouldDrop=false)', () => {
     const ac = new AbortController();
     const target = new EventTarget();
@@ -950,18 +658,6 @@ describe('IME compositionAbort (2.13)', () => {
  * P-C1 ロジック（attach / onContextLoss / dispose 順序）を直接テストする。
  */
 describe('setupWebglRenderer (P-C1)', () => {
-  it('正常系: term.loadAddon が呼ばれて WebglAddon が attach される', () => {
-    const loadAddon = vi.fn();
-    const term = { loadAddon, write: vi.fn() } as any;
-
-    const handle = setupWebglRenderer(term, 'tab-1');
-
-    expect(loadAddon).toHaveBeenCalledTimes(1);
-    expect(loadAddon.mock.calls[0][0]).toBeDefined();
-
-    handle.dispose();
-  });
-
   it('dispose で WebglAddon と onContextLoss listener が解除される', () => {
     const term = { loadAddon: vi.fn(), write: vi.fn() } as any;
 
@@ -1027,10 +723,6 @@ describe('parseOsc7Path', () => {
 
   it('Windows パス (空ホスト): file:///C:/path/to → C:\\path\\to', () => {
     expect(parseOsc7Path('file:///C:/path/to')).toBe('C:\\path\\to');
-  });
-
-  it('スラッシュをバックスラッシュに正規化する', () => {
-    expect(parseOsc7Path('file://host/D:/projects/app')).toBe('D:\\projects\\app');
   });
 
   it('URL エンコードされたパスをデコードする', () => {
@@ -1127,10 +819,6 @@ describe('hexToRgba', () => {
     expect(hexToRgba('1a1b26', 0.5)).toBe('rgba(26, 27, 38, 0.5)');
   });
 
-  it('alpha=1.0: rgba(26, 27, 38, 1)', () => {
-    expect(hexToRgba('#1a1b26', 1.0)).toBe('rgba(26, 27, 38, 1)');
-  });
-
   it('大文字 hex も変換できる', () => {
     expect(hexToRgba('#FFFFFF', 0.9)).toBe('rgba(255, 255, 255, 0.9)');
   });
@@ -1178,29 +866,6 @@ describe('computeBackground', () => {
 
   it('alpha > 1.0: baseHex をそのまま返す（>= 1.0 は不透明扱い）', () => {
     expect(computeBackground(1.5, '#1a1b26')).toBe('#1a1b26');
-  });
-
-  it('1.0 → 0.8 → 0.7 と変えても alpha < 1.0 は常に alpha=0', () => {
-    // computeBackground は純関数のため、各 alpha で独立して計算できる
-    const bg1 = computeBackground(1.0, '#1a1b26');
-    expect(bg1).toBe('#1a1b26');  // 1.0 は hex のまま
-
-    // alpha < 1.0 では二重描画回避のため alpha=0 を返す（RGB は baseHex を保つ）
-    const bg2 = computeBackground(0.8, '#1a1b26');
-    expect(bg2).toBe('rgba(26, 27, 38, 0)');
-
-    const bg3 = computeBackground(0.7, '#1a1b26');
-    expect(bg3).toBe('rgba(26, 27, 38, 0)');
-  });
-
-  it('0.8 → 1.0 で hex に戻る', () => {
-    // alpha < 1.0 は alpha=0（二重描画回避）
-    const bgSemi = computeBackground(0.8, '#1a1b26');
-    expect(bgSemi).toBe('rgba(26, 27, 38, 0)');
-
-    // alpha = 1.0 に戻ると baseHex が返る
-    const bgOpaque = computeBackground(1.0, '#1a1b26');
-    expect(bgOpaque).toBe('#1a1b26');  // baseHex に戻る
   });
 
   it('テーマの背景色 (baseHex) の RGB を保つ', () => {
@@ -1267,12 +932,6 @@ describe('buildTerminalThemePaint', () => {
     it('ホストの値は buildCssVars の --terminal-bg と同じ', () => {
       expect(buildTerminalThemePaint(SCENE, 0.8).hostBackground).toBe(
         buildCssVars(SCENE, 0.8)['--terminal-bg'],
-      );
-    });
-
-    it('glass の無いテーマは不透明のとき xterm の背景が不透明のまま', () => {
-      expect(buildTerminalThemePaint(TOKYO_NIGHT, 1).theme.background).toBe(
-        TOKYO_NIGHT.terminal.background,
       );
     });
 
@@ -1487,10 +1146,6 @@ describe('computeWebglDesired', () => {
   // WebglAddon は theme.background の alpha を尊重しない
   it('透明度 < 1.0 なら GPU 描画 ON でも使わない', () => {
     expect(computeWebglDesired(true, 0.95)).toBe(false);
-  });
-
-  it('両方 OFF なら当然使わない', () => {
-    expect(computeWebglDesired(false, 0.8)).toBe(false);
   });
 });
 

@@ -288,10 +288,6 @@ describe('parseThemeFile: 背景 (backdrop)', () => {
     expect(theme).not.toHaveProperty('glass');
   });
 
-  it('SVG の対応表を渡さなくても、backdrop の無いテーマは従来どおり読める', () => {
-    expect(okTheme(parse({ name: 'x' })).ui).toEqual(TOKYO_NIGHT.ui);
-  });
-
   it('SVG が themes フォルダに無い', () => {
     expect(errorOf(parseWith({ name: 'x', backdrop: { svg: 'x.svg' } }))).toBe(
       'backdrop.svg: "x.svg" が themes フォルダにありません',

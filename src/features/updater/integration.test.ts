@@ -153,17 +153,4 @@ describe('updater: Mediator と副作用の結合', () => {
     m.send({ type: 'updater/apply-requested' });
     expect(m.getState().flow.status).toBe('installing');
   });
-
-  it('DL に失敗して待機ハンドルが無いまま適用すると error になる', async () => {
-    checkForUpdate.mockResolvedValueOnce(available('1.2.0'));
-    downloadUpdate.mockRejectedValueOnce(new Error('Network'));
-    const m = boot();
-    m.send({ type: 'updater/check-requested', manual: false });
-    await vi.waitFor(() => expect(m.getState().flow.status).toBe('idle'));
-
-    // idle からは適用できないので、error まで持っていってからリトライを試す
-    // (バッジ経由でユーザーが到達しうる唯一の経路)。
-    expect(m.getState().flow.status).toBe('idle');
-    expect(installAndRelaunch).not.toHaveBeenCalled();
-  });
 });

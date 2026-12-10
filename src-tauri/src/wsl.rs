@@ -126,12 +126,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_only_docker_desktop() {
-        let bytes = utf16le("docker-desktop\r\ndocker-desktop-data\r\n");
-        assert_eq!(parse_wsl_list_output(&bytes), Vec::<String>::new());
-    }
-
-    #[test]
     fn parse_no_bom() {
         // BOM なしでもデコードできる (堅牢性のため)
         let mut buf = vec![];

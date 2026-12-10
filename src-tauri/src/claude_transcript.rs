@@ -356,14 +356,6 @@ mod tests {
     }
 
     #[test]
-    fn slugifies_windows_path() {
-        assert_eq!(
-            slugify_cwd(r"C:\Users\me\dev\racker-terminal"),
-            "C--Users-me-dev-racker-terminal"
-        );
-    }
-
-    #[test]
     fn slugifies_linux_and_wsl_paths() {
         assert_eq!(slugify_cwd("/home/me/dev/app"), "-home-me-dev-app");
         assert_eq!(

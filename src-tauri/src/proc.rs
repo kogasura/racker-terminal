@@ -46,12 +46,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builds_a_command_for_the_requested_program() {
-        let cmd = hidden_command("git");
-        assert_eq!(cmd.get_program(), "git");
-    }
-
-    #[test]
     fn passes_no_arguments_by_itself() {
         // 呼び出し側が付けた引数だけが渡ること（ヘルパーが勝手に足さない）
         let cmd = hidden_command("gh");

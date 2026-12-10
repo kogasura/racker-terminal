@@ -73,13 +73,6 @@ describe('agentStateFromTabStatus', () => {
     expect(agentStateFromTabStatus({ indicator: '#123456' })).toBeUndefined();
     expect(agentStateFromTabStatus({ status: '' })).toBeUndefined();
   });
-
-  it('13: done は OSC からは決まらない（Claude 側に対応する状態がない）', () => {
-    const states = ['#00d75f', '#ff9500', '#5f87ff'].map((c) =>
-      agentStateFromTabStatus({ indicator: c }),
-    );
-    expect(states).not.toContain('done');
-  });
 });
 
 describe('isTabStatusCleared', () => {

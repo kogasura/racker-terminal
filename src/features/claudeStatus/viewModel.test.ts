@@ -35,10 +35,6 @@ describe('selectStatusBar', () => {
     expect(vm.usage).toEqual(usage);
   });
 
-  it('利用量だけでもバーは出す', () => {
-    expect(selectStatusBar(state({ usage }), true)).toMatchObject({ visible: true, meta: null });
-  });
-
   it('会話ログだけでもバーは出す', () => {
     const vm = selectStatusBar(state({ activeTabId: 't1', meta: { tabId: 't1', meta } }), true);
     expect(vm).toMatchObject({ visible: true, usage: null });

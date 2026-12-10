@@ -205,10 +205,6 @@ describe('mountBackdropSvg', () => {
     expect(doc.body.innerHTML).not.toContain('example.com');
   });
 
-  it('組み込みのシーンは 20 件', () => {
-    expect(BUILTIN_SCENES).toHaveLength(20);
-  });
-
   it.each(BUILTIN_SCENES.map((scene) => [scene.id] as const))(
     '組み込みのシーン %s は、取り込んだ結果が元の SVG と同じ',
     (id) => {

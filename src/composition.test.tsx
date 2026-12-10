@@ -104,17 +104,8 @@ describe('アプリ全体の組み立て', () => {
     // タイトルバー・サイドバーまで届いていること (Root から View モデルが降りている)
     expect(document.querySelector('.title-bar')).not.toBeNull();
     expect(document.querySelector('.sidebar')).not.toBeNull();
-  });
 
-  it('起動時の下ごしらえで、最初のグループとタブができる', async () => {
-    await act(async () => {
-      render(
-        <Roots>
-          <App />
-        </Roots>,
-      );
-    });
-
+    // 起動時の下ごしらえで、最初のグループとタブができる
     const state = useAppStore.getState();
     expect(state.groups.length).toBeGreaterThan(0);
     expect(Object.keys(state.tabs).length).toBeGreaterThan(0);

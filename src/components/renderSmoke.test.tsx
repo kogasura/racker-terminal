@@ -819,25 +819,26 @@ describe('コンポーネントの操作', () => {
     expect(windowAccent()).toBe(TOKYO_NIGHT_ACCENT);
   });
 
-  it('SettingsDialog: 背景付きのテーマを選んでいる間は、透明度のスライダーは使えるまま注記だけを出す', async () => {
+  it('SettingsDialog: 背景付きのテーマを選んでも、透明度のスライダーは使えるまま', async () => {
     useAppStore.setState({
       settings: { ...useAppStore.getState().settings, theme: 'tokyo-night' },
     });
     renderSettings();
     await act(async () => {});
     const range = document.body.querySelector<HTMLInputElement>('input[aria-label="背景透明度"]');
-    const note = '背景付きのテーマでは使いません（配色だけのテーマのタブでは効きます）';
-    expect(range!.disabled).toBe(false);
-    expect(document.body.textContent).not.toContain(note);
 
     await act(async () => themeCard('Honu Lagoon')!.click());
     // お気に入りで配色だけのテーマを付けたタブでは効くので、無効にはしない
     expect(range!.disabled).toBe(false);
-    expect(document.body.textContent).toContain(note);
+  });
 
-    await act(async () => themeCard('Dracula')!.click());
-    expect(range!.disabled).toBe(false);
-    expect(document.body.textContent).not.toContain(note);
+  it('SettingsDialog: 項目を「外観」「ターミナル」「Claude」「バージョン情報」の節に分けて出す', async () => {
+    renderSettings();
+    await act(async () => {});
+    const titles = [...document.body.querySelectorAll('.settings-section__title')].map((h) => h.textContent);
+    expect(titles).toEqual(['外観', 'ターミナル', 'Claude', 'バージョン情報']);
+    // 補足の説明文は出さない（状態を伝えるものだけ出す）
+    expect(document.body.querySelector('.dialog-content .dialog-hint')).toBeNull();
   });
 
   it('SettingsDialog: 「背景を動かす」は未設定ならオンで、切って保存すると設定に入る', async () => {

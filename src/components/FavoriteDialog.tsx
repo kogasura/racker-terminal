@@ -506,7 +506,7 @@ export function FavoriteDialog({ mode, initial, onSubmit, onClose }: FavoriteDia
               <span className="dialog-label">
                 環境変数 (1 行 1 件、<code>KEY=VALUE</code> 形式)
               </span>
-              <small className="dialog-hint">
+              <small className="dialog-hint dialog-hint--warning">
                 ⚠️ env はローカルに平文保存されます。機密値 (API キー等) は入れないでください。
               </small>
               <textarea
@@ -583,7 +583,7 @@ export function FavoriteDialog({ mode, initial, onSubmit, onClose }: FavoriteDia
                   onChange={(e) => setBypassPermissions(e.target.checked)}
                 />
                 <span className="dialog-label">権限プロンプトをバイパスする</span>
-                <small className="dialog-hint">
+                <small className="dialog-hint dialog-hint--warning">
                   ⚠️ ON にすると <code>claude --dangerously-skip-permissions</code> で起動し、
                   ファイル編集・コマンド実行などの確認をスキップします。信頼できる作業ディレクトリ専用に
                   してください。

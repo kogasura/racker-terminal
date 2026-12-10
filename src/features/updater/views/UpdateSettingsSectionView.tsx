@@ -1,5 +1,5 @@
 /**
- * 設定ダイアログの「バージョン情報」欄の Passive View。
+ * 設定ダイアログの「バージョン情報」欄の Passive View（見出しは設定ダイアログの節が出す）。
  *
  * 以前はこの中で `updatePhase` を見て分岐し、`runUpdateCheck()` を await してから
  * store を覗いて結果を判定していた。判断も手順もすべて Mediator へ移したので、
@@ -40,7 +40,6 @@ export function UpdateSettingsSectionView({
 
   return (
     <div className="dialog-field">
-      <span className="dialog-label">バージョン情報</span>
       <div className="settings-version-row">
         <span className="settings-version-text">現在のバージョン: {appVersion ?? '—'}</span>
         <button

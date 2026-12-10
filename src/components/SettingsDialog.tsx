@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, type FormEvent } from 'react';
+import { useState, useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { getVersion } from '@tauri-apps/api/app';
 import { useEmit } from '../architecture/chain';
@@ -223,27 +223,20 @@ function ThemeSettingsSection({
           </ul>
         </div>
       )}
-      <small className="dialog-hint">
-        カードを押すと窓に試しに表示し、「保存」で確定します（「キャンセル」で元に戻ります）。
-        themes フォルダに JSON（背景は SVG）を置くか、Claude に頼んで作れます。
-      </small>
     </div>
   );
 }
 
 /**
- * 背景透明度の欄。背景付きのテーマでは背景の絵が下地になるため使わない。
- * そのときはその旨を注記する。スライダーは無効にしない（お気に入りで配色だけのテーマを
- * 付けたタブでは効くため）。
+ * 背景透明度の欄。背景付きのテーマでは背景の絵が下地になるため使わないが、
+ * スライダーは無効にしない（お気に入りで配色だけのテーマを付けたタブでは効くため）。
  */
 function TransparencyField({
   value,
   onChange,
-  backdropSelected,
 }: {
   value: number;
   onChange: (transparency: number) => void;
-  backdropSelected: boolean;
 }) {
   return (
     <div className="dialog-field">
@@ -258,12 +251,20 @@ function TransparencyField({
         aria-label="背景透明度"
         onChange={(e) => onChange(parseFloat(e.target.value))}
       />
-      <small className="dialog-hint">
-        {backdropSelected
-          ? '背景付きのテーマでは使いません（配色だけのテーマのタブでは効きます）。'
-          : '透明度は frameless window モードでのみ有効です。'}
-      </small>
     </div>
+  );
+}
+
+/** 設定ダイアログの節。見出しと、その下の項目をまとめる。 */
+function SettingsSection({ title, children }: { title: string; children: ReactNode }) {
+  const titleId = useId();
+  return (
+    <section className="settings-section" aria-labelledby={titleId}>
+      <h3 id={titleId} className="settings-section__title">
+        {title}
+      </h3>
+      {children}
+    </section>
   );
 }
 
@@ -285,7 +286,6 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
   const settings = useSettingsView();
   const emit = useEmit<SettingsEvent>();
   const emitTheme = useEmit<ThemeEvent>();
-  const { options: themeOptions } = useThemeView();
   // updater の表示は Root から View モデルとして降ってくる。
   const { settingsSection } = useUpdaterView();
 
@@ -358,8 +358,6 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
     close();
   }
 
-  const backdropSelected = themeOptions.some((o) => o.id === draft.theme && o.hasBackdrop);
-
   return (
     <Dialog.Root open={true} onOpenChange={(open) => !open && close()}>
       <Dialog.Portal>
@@ -367,134 +365,121 @@ export function SettingsDialog({ onClose }: SettingsDialogProps) {
         <Dialog.Content
           ref={contentRef}
           className="dialog-content"
+          // 見出しで中身が分かるので説明文は置かない。Radix に説明が無いことを伝える。
+          aria-describedby={undefined}
           onOpenAutoFocus={(event) => focusSelectedThemeCard(event, contentRef.current)}
         >
           <Dialog.Title className="dialog-title">Settings</Dialog.Title>
-          <Dialog.Description className="dialog-description">
-            テーマ・背景の動き・フォント・スクロールバック・透明度を変更します。
-          </Dialog.Description>
           <form onSubmit={handleSubmit} className="dialog-form">
-            <ThemeSettingsSection
-              value={draft.theme}
-              onChange={selectTheme}
-              onCreateWithClaude={handleCreateWithClaude}
-            />
-
-            <label className="dialog-field dialog-field--checkbox">
-              <input
-                type="checkbox"
-                checked={draft.backdropMotion !== false}
-                onChange={(e) => setDraft({ ...draft, backdropMotion: e.target.checked })}
+            <SettingsSection title="外観">
+              <ThemeSettingsSection
+                value={draft.theme}
+                onChange={selectTheme}
+                onCreateWithClaude={handleCreateWithClaude}
               />
-              <span className="dialog-label">背景を動かす</span>
-              <small className="dialog-hint">
-                背景付きのテーマで、背景のアニメーションを動かします。切ると、その場で止まります。
-                Windows の「アニメーション効果」をオフにしているときは、これに関わらず止まります。
-              </small>
-            </label>
 
-            <label className="dialog-field">
-              <span className="dialog-label">フォントサイズ (px)</span>
-              <input
-                className="dialog-input"
-                type="number"
-                min="8"
-                max="48"
-                // step を書かないと既定の 1 刻みになり、既定値 12.5 がフォームの検証で
-                // 不正扱いになって「保存」が効かない（テーマも保存できない）。範囲は clamp が守る。
-                step="any"
-                value={draft.fontSize}
-                onChange={(e) =>
-                  setDraft({ ...draft, fontSize: parseFloat(e.target.value) || 14 })
-                }
+              <label className="dialog-field dialog-field--checkbox">
+                <input
+                  type="checkbox"
+                  checked={draft.backdropMotion !== false}
+                  onChange={(e) => setDraft({ ...draft, backdropMotion: e.target.checked })}
+                />
+                <span className="dialog-label">背景を動かす</span>
+              </label>
+
+              <TransparencyField
+                value={draft.transparency ?? 1.0}
+                onChange={(transparency) => setDraft({ ...draft, transparency })}
               />
-            </label>
+            </SettingsSection>
 
-            <label className="dialog-field">
-              <span className="dialog-label">フォントファミリ</span>
-              <input
-                className="dialog-input"
-                type="text"
-                value={draft.fontFamily}
-                onChange={(e) => setDraft({ ...draft, fontFamily: e.target.value })}
-                placeholder="例: 'MonaspiceNe NF', 'Cascadia Code', monospace"
+            <SettingsSection title="ターミナル">
+              <label className="dialog-field">
+                <span className="dialog-label">フォントサイズ (px)</span>
+                <input
+                  className="dialog-input"
+                  type="number"
+                  min="8"
+                  max="48"
+                  // step を書かないと既定の 1 刻みになり、既定値 12.5 がフォームの検証で
+                  // 不正扱いになって「保存」が効かない（テーマも保存できない）。範囲は clamp が守る。
+                  step="any"
+                  value={draft.fontSize}
+                  onChange={(e) =>
+                    setDraft({ ...draft, fontSize: parseFloat(e.target.value) || 14 })
+                  }
+                />
+              </label>
+
+              <label className="dialog-field">
+                <span className="dialog-label">フォントファミリ</span>
+                <input
+                  className="dialog-input"
+                  type="text"
+                  value={draft.fontFamily}
+                  onChange={(e) => setDraft({ ...draft, fontFamily: e.target.value })}
+                  placeholder="例: 'MonaspiceNe NF', 'Cascadia Code', monospace"
+                />
+              </label>
+
+              <label className="dialog-field">
+                <span className="dialog-label">スクロールバック (行数)</span>
+                <input
+                  className="dialog-input"
+                  type="number"
+                  min="100"
+                  max="100000"
+                  step="100"
+                  value={draft.scrollback}
+                  onChange={(e) =>
+                    setDraft({ ...draft, scrollback: parseInt(e.target.value, 10) || 1000 })
+                  }
+                />
+              </label>
+
+              <label className="dialog-field dialog-field--checkbox">
+                <input
+                  type="checkbox"
+                  checked={draft.gpuAcceleration !== false}
+                  onChange={(e) =>
+                    setDraft({ ...draft, gpuAcceleration: e.target.checked })
+                  }
+                />
+                <span className="dialog-label">GPU で描画する</span>
+              </label>
+            </SettingsSection>
+
+            <SettingsSection title="Claude">
+              <label className="dialog-field dialog-field--checkbox">
+                <input
+                  type="checkbox"
+                  checked={draft.notificationsEnabled !== false}
+                  onChange={(e) =>
+                    setDraft({ ...draft, notificationsEnabled: e.target.checked })
+                  }
+                />
+                <span className="dialog-label">応答待ち / 完了をデスクトップ通知する</span>
+              </label>
+
+              <label className="dialog-field dialog-field--checkbox">
+                <input
+                  type="checkbox"
+                  checked={draft.statusBarEnabled !== false}
+                  onChange={(e) =>
+                    setDraft({ ...draft, statusBarEnabled: e.target.checked })
+                  }
+                />
+                <span className="dialog-label">画面下部に状況（モデル・コンテキスト・使用量）を表示する</span>
+              </label>
+            </SettingsSection>
+
+            <SettingsSection title="バージョン情報">
+              <UpdateSettingsSectionView
+                vm={settingsSection}
+                appVersion={appVersion}
+                onLeaveForDialog={close}
               />
-            </label>
-
-            <label className="dialog-field">
-              <span className="dialog-label">スクロールバック (行数)</span>
-              <input
-                className="dialog-input"
-                type="number"
-                min="100"
-                max="100000"
-                step="100"
-                value={draft.scrollback}
-                onChange={(e) =>
-                  setDraft({ ...draft, scrollback: parseInt(e.target.value, 10) || 1000 })
-                }
-              />
-            </label>
-
-            <TransparencyField
-              value={draft.transparency ?? 1.0}
-              onChange={(transparency) => setDraft({ ...draft, transparency })}
-              backdropSelected={backdropSelected}
-            />
-
-            <label className="dialog-field dialog-field--checkbox">
-              <input
-                type="checkbox"
-                checked={draft.notificationsEnabled !== false}
-                onChange={(e) =>
-                  setDraft({ ...draft, notificationsEnabled: e.target.checked })
-                }
-              />
-              <span className="dialog-label">Claude の応答待ち / 完了をデスクトップ通知する</span>
-              <small className="dialog-hint">
-                表示中でないタブの Claude が応答待ちになったとき、または処理を終えたときに
-                Windows の通知を出します。いま開いているタブは通知しません。
-              </small>
-            </label>
-
-            <label className="dialog-field dialog-field--checkbox">
-              <input
-                type="checkbox"
-                checked={draft.statusBarEnabled !== false}
-                onChange={(e) =>
-                  setDraft({ ...draft, statusBarEnabled: e.target.checked })
-                }
-              />
-              <span className="dialog-label">画面下部に Claude の状況を表示する</span>
-              <small className="dialog-hint">
-                表示中のタブで動いている Claude のモデル・effort・コンテキスト消費量と、
-                プランの使用量（5 時間 / 週次）を 1 行で出します。
-              </small>
-            </label>
-
-            <label className="dialog-field dialog-field--checkbox">
-              <input
-                type="checkbox"
-                checked={draft.gpuAcceleration !== false}
-                onChange={(e) =>
-                  setDraft({ ...draft, gpuAcceleration: e.target.checked })
-                }
-              />
-              <span className="dialog-label">GPU で描画する</span>
-              <small className="dialog-hint">
-                通常は ON のままで構いません。長時間使っていると
-                <strong>文字が空白になったり別の字に化けたりする</strong>場合は、これを切ると直ります
-                （化けているのは表示だけで、文字そのものは壊れていません）。
-                切ると描画は CPU 側に切り替わります。背景透明度を 1.00 未満にしている間は
-                この設定に関わらず GPU 描画は使いません。
-              </small>
-            </label>
-
-            <UpdateSettingsSectionView
-              vm={settingsSection}
-              appVersion={appVersion}
-              onLeaveForDialog={close}
-            />
+            </SettingsSection>
 
             <div className="dialog-actions">
               <button type="button" className="dialog-btn dialog-btn--cancel" onClick={close}>

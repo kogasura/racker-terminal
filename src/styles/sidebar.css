@@ -119,6 +119,25 @@
   cursor: pointer;
 }
 
+/* Settings Dialog の節（外観 / ターミナル / Claude / バージョン情報） */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-section + .settings-section {
+  padding-top: 12px;
+  border-top: 1px solid var(--sidebar-border);
+}
+
+.settings-section__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sidebar-fg);
+}
+
 /* Settings Dialog version info row: 現在バージョン表示 + アップデート確認ボタン */
 .settings-version-row {
   display: flex;
@@ -798,6 +817,11 @@
   color: var(--sidebar-fg);
 }
 
+/* 説明文を置かないダイアログ（設定）では、見出しの下に説明文の分の間を空ける */
+.dialog-title + .dialog-form {
+  margin-top: 16px;
+}
+
 /* F-M5: a11y — Dialog.Description */
 .dialog-description {
   font-size: 11px;
@@ -806,12 +830,16 @@
   margin: 0 0 16px;
 }
 
-/* F-M1b: env 機密値注意喚起 */
+/* 入力欄の補足。目立たせない */
 .dialog-hint {
   font-size: 10px;
-  color: var(--rk-warning);
-  opacity: 0.9;
+  color: var(--rk-fg-muted);
   line-height: 1.4;
+}
+
+/* 補足のうち、注意を引く必要があるもの（お気に入りの機密値・権限バイパスの警告） */
+.dialog-hint--warning {
+  color: var(--rk-warning);
 }
 
 /* F-S3: env パースエラー表示 */

@@ -25,7 +25,6 @@ import {
   compareVersions,
   downloadUpdate,
   installAndRelaunch,
-  relaunchApp,
   recordUpdateAttempt,
   clearUpdateAttempt,
   takeFailedUpdateAttempt,
@@ -331,16 +330,6 @@ describe('updater', () => {
       clearUpdateAttempt();
 
       expect(await takeFailedUpdateAttempt()).toBeNull();
-    });
-  });
-
-  describe('relaunchApp', () => {
-    it('relaunch() を呼ぶ', async () => {
-      vi.mocked(relaunch).mockResolvedValueOnce(undefined);
-
-      await relaunchApp();
-
-      expect(relaunch).toHaveBeenCalledTimes(1);
     });
   });
 

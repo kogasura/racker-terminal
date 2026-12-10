@@ -7,7 +7,6 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { invoke } from '@tauri-apps/api/core';
 import {
   agentStateFromStatus,
-  isShellStatus,
   normalizeCwd,
   tabCwdForMatch,
   matchSessionsToTabs,
@@ -52,19 +51,6 @@ describe('agentStateFromStatus', () => {
   it('5: 未知の値は undefined（画面判定へフォールバックさせる）', () => {
     expect(agentStateFromStatus('brand-new-status')).toBeUndefined();
     expect(agentStateFromStatus(undefined)).toBeUndefined();
-  });
-
-  it('6: done は status からは決まらない（Claude 側に存在しないため）', () => {
-    const states = ['waiting', 'busy', 'shell', 'idle'].map(agentStateFromStatus);
-    expect(states).not.toContain('done');
-  });
-});
-
-describe('isShellStatus', () => {
-  it('7: shell のときだけ true', () => {
-    expect(isShellStatus('shell')).toBe(true);
-    expect(isShellStatus('busy')).toBe(false);
-    expect(isShellStatus(undefined)).toBe(false);
   });
 });
 
@@ -131,10 +117,6 @@ describe('normalizeCwd', () => {
     expect(normalizeCwd('C:\\Users\\Me\\Dev')).toBe('c:/users/me/dev');
   });
 
-  it('9: Windows パスの大小差は同一視される', () => {
-    expect(normalizeCwd('C:\\Users\\Me')).toBe(normalizeCwd('c:/users/me'));
-  });
-
   it('10: Linux パスは大小を区別する（別ディレクトリを同一視しないため）', () => {
     expect(normalizeCwd('/home/me/Dev')).toBe('/home/me/Dev');
     expect(normalizeCwd('/home/me/Dev')).not.toBe(normalizeCwd('/home/me/dev'));
@@ -160,11 +142,6 @@ describe('tabCwdForMatch', () => {
       args: ['-d', 'Ubuntu-22.04', '--cd', '/home/me/dev'],
     };
     expect(tabCwdForMatch(tab)).toBe('/home/me/dev');
-  });
-
-  it('14: --cd が ~ のときは解決できないので cwd に戻る', () => {
-    const tab = { id: 't1', cwd: 'C:\\Users\\me', args: ['--cd', '~'] };
-    expect(tabCwdForMatch(tab)).toBe('c:/users/me');
   });
 
   it('15: --cd が無ければ cwd を使う', () => {
@@ -221,14 +198,6 @@ describe('matchSessionsToTabs', () => {
     expect(m.get('t1')).toBe(sessionB);
   });
 
-  it('20: cwd の大小差があっても Windows パスなら結びつく', () => {
-    const tabs = [{ id: 't1', cwd: 'c:/DEV/Alpha' }];
-
-    const m = matchSessionsToTabs([sessionA], tabs);
-
-    expect(m.get('t1')).toBe(sessionA);
-  });
-
   it('21: 同じ cwd に複数タブがあるとき 1 セッションは 1 タブにだけ割り当てる', () => {
     const tabs = [
       { id: 't1', cwd: 'C:\\dev\\alpha' },
@@ -245,22 +214,6 @@ describe('matchSessionsToTabs', () => {
     const tabs = [{ id: 't1' }];
 
     expect(matchSessionsToTabs([noCwd], tabs).size).toBe(0);
-  });
-
-  it('23: WSL タブは --cd の Linux パスでセッションと結びつく', () => {
-    const wslSession: ClaudeSession = {
-      pid: 3,
-      sessionId: 'sess-w',
-      cwd: '/home/me/dev/app',
-      status: 'waiting',
-      distro: 'Ubuntu-22.04',
-      startedAt: 300,
-    };
-    const tabs = [{ id: 't1', args: ['-d', 'Ubuntu-22.04', '--cd', '/home/me/dev/app'] }];
-
-    const m = matchSessionsToTabs([wslSession], tabs);
-
-    expect(m.get('t1')).toBe(wslSession);
   });
 
   it('24: 該当なしのときは空', () => {

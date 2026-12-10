@@ -34,14 +34,12 @@ function definedVariables(css: string): Set<string> {
 
 describe('buildCssVars と variables.css の対応', () => {
   // 当てる変数の名前が CSS 側とずれると、テーマを選んでも色が変わらない箇所が黙って残る
-  it.each(BUILTIN_THEMES.map((t) => [t.id, t] as const))(
-    '%s: 出力キーがすべて variables.css に定義されている',
-    (_id, theme) => {
-      const defined = definedVariables(variablesCss);
-      const missing = Object.keys(buildCssVars(theme, 0.8)).filter((key) => !defined.has(key));
-      expect(missing).toEqual([]);
-    },
-  );
+  // 出力キーの集合はテーマによらず同じ (stage1Compat と cssVars のテストで確かめている) ので 1 件で照らす
+  it('出力キーがすべて variables.css に定義されている', () => {
+    const defined = definedVariables(variablesCss);
+    const missing = Object.keys(buildCssVars(TOKYO_NIGHT, 0.8)).filter((key) => !defined.has(key));
+    expect(missing).toEqual([]);
+  });
 
   // ThemeRoot が Tokyo Night を当てた時点で、CSS の初期値から見た目が変わらないこと
   it('Tokyo Night の --rk-* は variables.css の初期値と一致する', () => {
@@ -61,14 +59,12 @@ describe('buildCssVars と variables.css の対応', () => {
   });
 
   // 配色だけのテーマが当て直す --context-menu-bg は、variables.css の既定値と同じ式
-  it.each(BUILTIN_THEMES.filter((t) => t.glass === undefined).map((t) => [t.id, t] as const))(
-    '%s: --context-menu-bg は variables.css の既定値と同じ',
-    (_id, theme) => {
-      const initial = /--context-menu-bg\s*:\s*([^;]+);/.exec(variablesCss)?.[1].trim();
-      expect(initial).toBeDefined();
-      expect(buildCssVars(theme, 0.8)['--context-menu-bg']).toBe(initial);
-    },
-  );
+  // (テーマによらない固定の値なので 1 件で照らす)
+  it('--context-menu-bg は variables.css の既定値と同じ', () => {
+    const initial = /--context-menu-bg\s*:\s*([^;]+);/.exec(variablesCss)?.[1].trim();
+    expect(initial).toBeDefined();
+    expect(buildCssVars(TOKYO_NIGHT, 0.8)['--context-menu-bg']).toBe(initial);
+  });
 });
 
 describe('themeCache', () => {

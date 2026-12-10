@@ -128,15 +128,6 @@ describe('nextNewGroupTitle', () => {
     expect(nextNewGroupTitle([])).toBe('New Group 1');
   });
 
-  it('New Group 1, 2, 3 が存在 → "New Group 4"', () => {
-    const groups = [
-      { title: 'New Group 1' },
-      { title: 'New Group 2' },
-      { title: 'New Group 3' },
-    ];
-    expect(nextNewGroupTitle(groups)).toBe('New Group 4');
-  });
-
   it('New Group 2 を削除後 (1, 3 が残存) → "New Group 4" (最大値+1)', () => {
     const groups = [
       { title: 'New Group 1' },

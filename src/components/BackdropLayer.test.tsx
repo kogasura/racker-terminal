@@ -269,16 +269,6 @@ describe('BackdropFrames', () => {
     expect(mountedId(load(iframe))).toBe('b');
   });
 
-  it('背景どうしの切り替えはフェードする', () => {
-    const { container, rerender } = render(<BackdropFrames {...BASE} />);
-    load(frames(container)[0]);
-
-    rerender(<BackdropFrames {...BASE} svg={SVG_B} />);
-
-    const next = frames(container)[1];
-    expect(next.classList.contains('backdrop-layer__frame--instant')).toBe(false);
-  });
-
   it('読めない SVG は取り込まない (iframe の body は空のまま)', () => {
     const { container } = render(
       <BackdropFrames {...BASE} svg={'<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>'} />,

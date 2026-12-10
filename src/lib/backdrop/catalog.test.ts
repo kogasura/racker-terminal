@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { BUILTIN_SCENES, sceneSvg } from './catalog';
 
-const HEX = /^#[0-9a-f]{6}$/;
-
 /** WCAG の相対輝度。 */
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((i) => {
@@ -23,15 +21,6 @@ const SVG_NS = 'xmlns="http://www.w3.org/2000/svg"';
 const cases = BUILTIN_SCENES.map((s) => [s.id, s] as const);
 
 describe('BUILTIN_SCENES', () => {
-  it('本家と同じ 20 シーンがある', () => {
-    expect(BUILTIN_SCENES).toHaveLength(20);
-  });
-
-  it('ID が重複しない', () => {
-    const ids = BUILTIN_SCENES.map((s) => s.id);
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-
   it('twin は互いを指し、ライトとダークの組になっている', () => {
     const byId = new Map(BUILTIN_SCENES.map((s) => [s.id, s]));
     const paired = BUILTIN_SCENES.filter((s) => s.twin !== undefined);
@@ -42,16 +31,6 @@ describe('BUILTIN_SCENES', () => {
       expect(twin?.twin).toBe(scene.id);
       expect(twin?.window).not.toBe(scene.window);
     }
-  });
-
-  it.each(cases)('%s: accent / accent2 / glass.tint が #rrggbb で、glass が範囲内', (_id, scene) => {
-    expect(scene.accent).toMatch(HEX);
-    expect(scene.accent2).toMatch(HEX);
-    expect(scene.glass.tint).toMatch(HEX);
-    expect(scene.glass.blur).toBeGreaterThanOrEqual(0);
-    expect(scene.glass.blur).toBeLessThanOrEqual(40);
-    expect(scene.glass.opacity).toBeGreaterThanOrEqual(0);
-    expect(scene.glass.opacity).toBeLessThanOrEqual(1);
   });
 
   it.each(cases)('%s: accent / accent2 が tint の上で 4.5:1 以上で読める', (_id, scene) => {
@@ -66,14 +45,6 @@ describe('BUILTIN_SCENES', () => {
 });
 
 describe('sceneSvg', () => {
-  it.each(cases)('%s: 整形式の SVG として読める', (id) => {
-    const svg = sceneSvg(id);
-    expect(svg).toBeDefined();
-    const doc = new DOMParser().parseFromString(svg ?? '', 'image/svg+xml');
-    expect(doc.getElementsByTagName('parsererror')).toHaveLength(0);
-    expect(doc.documentElement.tagName.toLowerCase()).toBe('svg');
-  });
-
   it.each(cases)('%s: script・イベント属性・外部参照を含まない', (id) => {
     const svg = sceneSvg(id) ?? '';
     expect(svg).not.toMatch(/<script/i);

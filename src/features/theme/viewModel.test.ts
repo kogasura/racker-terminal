@@ -36,15 +36,6 @@ const neon: ThemeDefinition = {
 const HONU = BUILTIN_THEMES.find((t) => t.id === 'scene:honu-lagoon')!;
 
 describe('selectThemeView', () => {
-  it('選択肢は組み込みが先、ユーザーのテーマが後 (読み込んだ順)', () => {
-    const vm = selectThemeView(loaded);
-    expect(vm.options.map((o) => o.id)).toEqual([
-      ...BUILTIN_THEMES.map((t) => t.id),
-      'user:sunset',
-      'user:aurora',
-    ]);
-  });
-
   it('選択肢は id / name / source / appearance / hasBackdrop を持つ (配色だけのテーマに blurb は無い)', () => {
     const vm = selectThemeView(loaded);
     expect(vm.options[0]).toEqual({

@@ -31,14 +31,10 @@ describe('updater machine', () => {
       expect(effects(initialState, e)).toEqual(['check']);
     });
 
-    it('checking 中の再チェックは無視する', () => {
-      const s = state({ status: 'checking', manual: false });
-      expect(transition(s, { type: 'updater/check-requested', manual: false })).toBeNull();
-    });
-
-    it('downloading 中の再チェックは無視する', () => {
-      const s = state({ status: 'downloading', info, progress: 0.3 });
-      expect(transition(s, { type: 'updater/check-requested', manual: false })).toBeNull();
+    it('checking / downloading 中の再チェックは無視する', () => {
+      const e = { type: 'updater/check-requested', manual: false } as const;
+      expect(transition(state({ status: 'checking', manual: false }), e)).toBeNull();
+      expect(transition(state({ status: 'downloading', info, progress: 0.3 }), e)).toBeNull();
     });
 
     it('更新ありなら downloading へ進み、download 副作用を出す', () => {

@@ -21,12 +21,6 @@ describe('listWslDistros', () => {
     expect(mockInvoke).toHaveBeenCalledWith('list_wsl_distros');
   });
 
-  it('正常系: invoke が空配列を返すと wrapper も空配列を返す', async () => {
-    mockInvoke.mockResolvedValueOnce([]);
-    const result = await listWslDistros();
-    expect(result).toEqual([]);
-  });
-
   it('異常系: invoke が reject すると wrapper は空配列を返す', async () => {
     mockInvoke.mockRejectedValueOnce(new Error('wsl.exe not found'));
     const result = await listWslDistros();

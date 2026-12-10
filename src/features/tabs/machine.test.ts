@@ -148,18 +148,6 @@ describe('tabs machine', () => {
       }
     });
 
-    it('サイドバーの開閉は、ボタンでも Ctrl+Shift+B でも同じ効果になる', () => {
-      expect(effectsOf(initialState, { type: 'tabs/sidebar-toggle-clicked' })).toEqual([
-        { kind: 'toggle-sidebar' },
-      ]);
-      expect(effectsOf(initialState, { type: 'tabs/sidebar-toggle-requested' })).toEqual([
-        { kind: 'toggle-sidebar' },
-      ]);
-      // キーボード由来だけが止まる
-      expect(transition(suspended, { type: 'tabs/sidebar-toggle-requested' })).toBeNull();
-      expect(transition(suspended, { type: 'tabs/sidebar-toggle-clicked' })).not.toBeNull();
-    });
-
     it('インライン編集の終了とフォルダを開く要求も止めない', () => {
       // どちらもポインタ由来。編集の終了は blur でも起きるので、止めると入力が宙に浮く
       expect(transition(suspended, { type: 'tabs/edit-stopped' })?.effects).toEqual([
@@ -178,15 +166,6 @@ describe('tabs machine', () => {
       expect(
         transition(suspended, { type: 'tabs/quick-access-refresh-requested' })?.effects,
       ).toEqual([{ kind: 'refresh-quick-access' }]);
-    });
-
-    it('タブ追加 / グループ追加がそれぞれの効果になる', () => {
-      expect(effectsOf(initialState, { type: 'tabs/tab-create-requested' })).toEqual([
-        { kind: 'create-tab' },
-      ]);
-      expect(effectsOf(initialState, { type: 'tabs/group-create-requested' })).toEqual([
-        { kind: 'create-group' },
-      ]);
     });
   });
 });

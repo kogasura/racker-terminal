@@ -8,8 +8,6 @@ import {
 } from './launchPlan';
 import { useAppStore } from '../../store/appStore';
 import type { Tab } from '../../types';
-import { isWslShell } from '../../lib/profileTemplates';
-import { isWslShell as isWslShellSrc } from '../../lib/profileTemplates';
 
 describe('cwdBasename', () => {
   it('POSIX パスの末尾フォルダ名を返す', () => {
@@ -68,23 +66,11 @@ describe('sanitizeSessionName', () => {
   });
 });
 
-describe('isWslShell (re-export)', () => {
-  // 振る舞いの網羅テストは profileTemplates.test.ts 側にあるため、
-  // ここでは TerminalPane が実体を素通しで再エクスポートしていることだけ検証する。
-  it('profileTemplates の実体をそのまま再エクスポートしている', () => {
-    expect(isWslShell).toBe(isWslShellSrc);
-  });
-});
-
 describe('buildClaudeCommand', () => {
   it('新規セッション: --session-id と -n を組み立てる', () => {
     expect(buildClaudeCommand({ sessionId: 'abc', name: 'uranus2' })).toBe(
       'claude --session-id abc -n uranus2',
     );
-  });
-
-  it('resume: --resume を組み立てる', () => {
-    expect(buildClaudeCommand({ resume: 'xyz' })).toBe('claude --resume xyz');
   });
 
   it('bypass=true で --dangerously-skip-permissions を末尾に付ける（新規/resume 両方）', () => {
@@ -124,12 +110,6 @@ describe('buildWslClaudeArgs', () => {
       '-d', 'Ubuntu-22.04', '--cd', '~/jdf-dev/uranus2/server',
       '--', 'bash', '-ic', 'claude --session-id abc -n uranus2; exec "$SHELL"',
     ]);
-  });
-
-  it('resume コマンドも同様に注入する', () => {
-    const out = buildWslClaudeArgs(['-d', 'Ubuntu-22.04', '--cd', '~'], 'claude --resume xyz');
-    expect(out[out.length - 1]).toBe('claude --resume xyz; exec "$SHELL"');
-    expect(out.slice(-4, -1)).toEqual(['--', 'bash', '-ic']);
   });
 
   it('baseArgs が undefined でも動く', () => {

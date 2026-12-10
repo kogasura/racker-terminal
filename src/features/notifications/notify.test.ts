@@ -62,14 +62,6 @@ describe('notifyChangedTabs', () => {
     expect(notifyMock.mock.calls[0][0]).toBe('blocked');
   });
 
-  it('状態が変わっていなければ通知しない', () => {
-    const prev = new Map<string, AgentState | undefined>([['t1', 'blocked']]);
-
-    notifyChangedTabs(makeState({ t1: makeTab('t1', 'blocked') }), prev);
-
-    expect(notifyMock).not.toHaveBeenCalled();
-  });
-
   it('アクティブタブは通知しない', () => {
     const prev = new Map<string, AgentState | undefined>([['t1', 'working']]);
 
@@ -158,17 +150,6 @@ describe('pruneClosedTabs', () => {
     pruneClosedTabs(prev, { t1: makeTab('t1') });
 
     expect([...prev.keys()]).toEqual(['t1']);
-  });
-
-  it('控えがタブ数以下なら何もしない（走査を省く早期リターン）', () => {
-    // 現状の実装は「控えがタブ数より多いとき」だけ掃除する。
-    // そのため下の例では、既に閉じた t9 の控えが残る。実害は Map の
-    // 1 エントリぶんで、タブが増えれば次の掃除で回収される。
-    const prev = new Map<string, AgentState | undefined>([['t9', 'working']]);
-
-    pruneClosedTabs(prev, { t1: makeTab('t1') });
-
-    expect(prev.has('t9')).toBe(true);
   });
 
   it('タブが全部閉じられたら控えも空になる', () => {

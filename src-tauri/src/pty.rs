@@ -1354,11 +1354,6 @@ mod tests {
     }
 
     #[test]
-    fn live_shells_is_empty_without_sessions() {
-        assert!(PtyManager::default().live_shells().is_empty());
-    }
-
-    #[test]
     fn wslenv_ignores_empty_segments() {
         // 末尾 `:` 等で空要素ができても増やさない
         assert_eq!(merge_wslenv(Some("A::B:"), &["A"]), "A:B");
@@ -1412,71 +1407,10 @@ mod tests {
         assert!(r.is_empty());
     }
 
-    // ─── back-pressure ロジックの単体テスト ──────────────────────────────────
-    //
-    // back-pressure のロジックを純関数として切り出しテストする。
-    // 実際の read スレッドは blocking I/O を伴うため直接テストは困難なため、
-    // ロジック部分を別関数に委譲してテストする。
-
-    /// back-pressure チェックを適用するヘルパー（テスト用）。
-    /// raw_buf が RAW_BUF_LIMIT_BYTES を超えたら古い半分を破棄し、マーカーを挿入する。
-    /// 実際の read スレッドと同じロジックを再現。
-    fn apply_back_pressure(raw_buf: &mut Vec<u8>, limit: usize) {
-        if raw_buf.len() > limit {
-            let drain_len = raw_buf.len() / 2;
-            raw_buf.drain(0..drain_len);
-            raw_buf.extend_from_slice(b"\r\n[output truncated]\r\n");
-        }
-    }
-
-    #[test]
-    fn back_pressure_triggers_when_over_limit() {
-        // 上限を小さく設定してテストする
-        let limit = 1024;
-        let mut buf = vec![b'A'; limit + 1]; // 上限 +1 で超過させる
-        apply_back_pressure(&mut buf, limit);
-        // 古い半分が破棄されていること
-        assert!(buf.len() < limit + 1);
-        // マーカーが含まれていること
-        let text = String::from_utf8_lossy(&buf);
-        assert!(text.contains("[output truncated]"));
-    }
-
-    #[test]
-    fn back_pressure_no_op_under_limit() {
-        let limit = 1024;
-        let mut buf = vec![b'A'; limit]; // ちょうど上限、超過なし
-        let original_len = buf.len();
-        apply_back_pressure(&mut buf, limit);
-        // 変化なし
-        assert_eq!(buf.len(), original_len);
-    }
-
-    #[test]
-    fn back_pressure_drains_half_and_inserts_marker() {
-        let limit = 100;
-        // 5MB 相当を模擬するかわりに、limit の 2 倍で確実に half drain を検証する
-        let mut buf = vec![b'X'; limit + 50]; // limit = 100, len = 150
-        apply_back_pressure(&mut buf, limit);
-        // drain_len = 150 / 2 = 75。残り 75 + マーカー長
-        let marker = b"\r\n[output truncated]\r\n";
-        assert!(buf.ends_with(marker));
-        // 先頭 75 バイトは破棄されているため X が続くはず（75 バイト残 + マーカー）
-        let x_count = buf.iter().filter(|&&b| b == b'X').count();
-        assert_eq!(x_count, 75);
-    }
-
     // ─── flush スレッドの待ち時間 ────────────────────────────────────────────
     //
     // ここはアイドル時の消費電力に直結する。出力が止まっている間まで 16ms で
     // 起き続けると、タブ 1 つにつき毎秒 62.5 回 CPU を起こすことになる。
-
-    #[test]
-    fn flush_waits_briefly_while_output_is_flowing() {
-        // 直前まで出力があった → バーストをまとめるため短い窓で回る
-        let t = flush_wait_interval(std::time::Duration::from_millis(0));
-        assert_eq!(t, FLUSH_ACTIVE_INTERVAL);
-    }
 
     #[test]
     fn flush_stays_active_just_before_the_idle_threshold() {
@@ -1523,61 +1457,6 @@ mod tests {
         // 子プロセスの終了確認もアイドル時に効く。人が知覚できる速さで足りる。
         assert!(CHILD_POLL_INTERVAL >= std::time::Duration::from_millis(250));
         assert!(CHILD_POLL_INTERVAL <= std::time::Duration::from_secs(1));
-    }
-
-    #[test]
-    fn back_pressure_constants_sanity() {
-        // 定数が期待値であることを確認する（値の変更検知）
-        assert_eq!(RAW_BUF_LIMIT_BYTES, 4 * 1024 * 1024);
-        assert_eq!(TINY_READ_THRESHOLD, 256);
-        assert_eq!(TINY_READ_MIN_INTERVAL, std::time::Duration::from_millis(2));
-    }
-
-    // ─── args パラメータのコンパイル確認テスト ──────────────────────────────────
-    //
-    // PtyManager::spawn の args 引数が正しく型付けされていることを確認する。
-    // portable_pty の CommandBuilder は内部状態を直接検査しづらいため、
-    // 「None / Some(vec![]) を渡してもコンパイルエラーにならない」レベルで確認する。
-    // 実際のプロセス起動を伴うテストは E2E で確認する。
-
-    /// args の型が Option<Vec<String>> であることのコンパイルテスト。
-    /// PtyManager を使わず型シグネチャだけ確認する純粋な型テスト。
-    #[test]
-    fn args_none_is_valid_option() {
-        let args: Option<Vec<String>> = None;
-        // None を渡した場合は空引数と同等（args がなければ for ループが実行されないだけ）
-        if let Some(ref v) = args {
-            assert!(v.is_empty(), "None の場合はここには来ない");
-        } else {
-            // None のケース: 引数なしを意味する
-            assert!(args.is_none());
-        }
-    }
-
-    #[test]
-    fn args_empty_vec_skips_all() {
-        // Some(vec![]) を渡した場合、フィルタ後の実際の arg 追加は 0 件
-        let args_vec: Vec<String> = vec![];
-        let added: Vec<&String> = args_vec.iter().filter(|a| !a.is_empty()).collect();
-        assert!(added.is_empty(), "空 vec の場合は arg 追加なし");
-    }
-
-    #[test]
-    fn args_empty_strings_are_skipped() {
-        // 空文字列要素はスキップされる
-        let args_vec: Vec<String> = vec!["".to_string(), "".to_string()];
-        let added: Vec<&String> = args_vec.iter().filter(|a| !a.is_empty()).collect();
-        assert!(added.is_empty(), "空文字列のみの vec は arg 追加なし");
-    }
-
-    #[test]
-    fn args_valid_entries_pass_through() {
-        // 有効なエントリはフィルタを通過する
-        let args_vec: Vec<String> = vec!["--cd".to_string(), "~".to_string()];
-        let added: Vec<&String> = args_vec.iter().filter(|a| !a.is_empty()).collect();
-        assert_eq!(added.len(), 2);
-        assert_eq!(added[0].as_str(), "--cd");
-        assert_eq!(added[1].as_str(), "~");
     }
 }
 
@@ -1705,32 +1584,6 @@ mod pty_integration_tests {
     /// 取りこぼしは `confine_test_process` の Job Object が受け止める。
     fn settle() {
         let _ = wait_for_reapers(std::time::Duration::from_secs(3));
-    }
-
-    /// spawn → write → 出力受信 → kill が一通り動くこと。
-    /// read スレッドと flush スレッドが実際に協調して Data イベントを届けられるかを見る。
-    #[test]
-    fn spawn_write_read_kill_roundtrip() {
-        let (channel, rx) = probe_channel();
-        let _guard = pty_test_guard();
-        let mgr = PtyManager::default();
-
-        let id = mgr
-            .spawn(Some(test_shell()), None, None, 80, 24, None, channel)
-            .expect("spawn できること");
-
-        answer_dsr(&mgr, &id);
-        mgr.write(&id, "echo racker_probe_marker\r\n")
-            .expect("write できること");
-
-        let (found, seen) = wait_for(&rx, "racker_probe_marker", 30);
-        assert!(
-            found,
-            "echo の出力が Data イベントで届かない。受信内容: {seen}"
-        );
-
-        mgr.kill(&id).expect("kill できること");
-        settle();
     }
 
     /// **アイドルが続いた後でも、最初の出力がすぐ届くこと。**

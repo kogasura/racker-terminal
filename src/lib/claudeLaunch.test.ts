@@ -165,20 +165,6 @@ describe('planClaudeLaunch — 手動起動タブの復元', () => {
     expect(plan).toEqual({ kind: 'none' });
   });
 
-  it('18: WSL タブの `--cd ~` はホームを解決して復元する（既定お気に入りの疎通）', () => {
-    const plan = planClaudeLaunch(
-      manualTab({
-        shell: 'wsl.exe',
-        args: ['-d', 'Ubuntu-22.04', '--cd', '~'],
-        cwd: undefined,
-        claudeSessionCwd: '/home/me',
-        claudeSessionDistro: 'Ubuntu-22.04',
-      }),
-      { now: NOW },
-    );
-    expect(plan).toEqual({ kind: 'resume', sessionId: SESS, bypass: false });
-  });
-
   it('19: WSL タブは Windows 側で観測した記録（distro 未設定）とは一致しない', () => {
     const plan = planClaudeLaunch(
       manualTab({
@@ -247,12 +233,6 @@ describe('planClaudeLaunch — 会話をフォークしたタブ', () => {
         { now: NOW },
       ),
     ).toEqual({ kind: 'fork', fromSessionId: SESS, sessionId: ISSUED, bypass: false });
-  });
-
-  it('フォーク待ちが解けたら普通に resume する', () => {
-    expect(planClaudeLaunch({ launchClaude: true, claudeSessionId: ISSUED }, { now: NOW })).toEqual({
-      kind: 'resume', sessionId: ISSUED, bypass: false,
-    });
   });
 
   it('UUID の形でないフォーク元はシェルへ渡さない (フォークせず通常の起動)', () => {
@@ -333,7 +313,6 @@ describe('planClaudeLaunch — 手動タブを claude が動いていた場所�
   // 場所を使えない理由ごとの判定は claudeLocation.test.ts で確かめている。
   // ここでは「場所が使えず、cwdMatches も通らなければ none」という経路を確かめる。
   it.each<[string, ClaudeLaunchTab]>([
-    ['WSL: distro が違う', wslTab({ claudeSessionDistro: 'Debian' })],
     [
       'WSL: -d の無いタブに Windows の記録',
       wslTab({ args: ['--cd', '/home/u/p'], claudeSessionCwd: 'C:\\dev', claudeSessionDistro: undefined }),

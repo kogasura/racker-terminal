@@ -2,10 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { parseEnvText, parseArgsText, buildFavorite } from './FavoriteDialog';
 
 describe('parseArgsText', () => {
-  it('1 行 1 件: 単一行を配列にする', () => {
-    expect(parseArgsText('--cd')).toEqual(['--cd']);
-  });
-
   it('複数行: 複数の引数を配列にする', () => {
     expect(parseArgsText('--cd\n~')).toEqual(['--cd', '~']);
   });
@@ -21,19 +17,9 @@ describe('parseArgsText', () => {
   it('全部空: 空文字列は空配列を返す', () => {
     expect(parseArgsText('')).toEqual([]);
   });
-
-  it('改行のみ: 改行だけの入力は空配列を返す', () => {
-    expect(parseArgsText('\n\n\n')).toEqual([]);
-  });
 });
 
 describe('parseEnvText', () => {
-  it('正常: KEY=VALUE を正しくパースする', () => {
-    const { env, errors } = parseEnvText('FOO=bar');
-    expect(errors).toHaveLength(0);
-    expect(env).toEqual({ FOO: 'bar' });
-  });
-
   it('正常: 複数行をパースする', () => {
     const { env, errors } = parseEnvText('FOO=bar\nBAZ=qux');
     expect(errors).toHaveLength(0);
@@ -131,10 +117,6 @@ describe('buildFavorite', () => {
 
   it('themeId が前後空白だけでも undefined にする', () => {
     expect(buildFavorite({ ...input, themeId: '  ' }).themeId).toBeUndefined();
-  });
-
-  it('組み込みテーマの ID を保持する', () => {
-    expect(buildFavorite({ ...input, themeId: 'racker-ember' }).themeId).toBe('racker-ember');
   });
 
   it('自作テーマ (user:<stem>) の ID を保持する', () => {

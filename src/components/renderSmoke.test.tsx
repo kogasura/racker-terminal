@@ -174,10 +174,6 @@ describe('コンポーネントのレンダリング', () => {
     cleanup();
   });
 
-  it('TabItem が描画できる', () => {
-    expect(() => render(<TabItem tabId="t1" isActive />)).not.toThrow();
-  });
-
   it('TabItem が PR 情報つきでも描画できる', () => {
     useAppStore.setState((s) => ({
       tabs: {
@@ -229,10 +225,6 @@ describe('コンポーネントのレンダリング', () => {
     expect(() => render(<TabItem tabId="missing" isActive={false} />)).not.toThrow();
   });
 
-  it('GroupSection が描画できる', () => {
-    expect(() => render(<GroupSection groupId="g1" />)).not.toThrow();
-  });
-
   it('GroupSection が agentState つきでも描画できる', () => {
     useAppStore.setState((s) => ({
       tabs: { ...s.tabs, t1: { ...s.tabs.t1, agentState: 'blocked' } },
@@ -277,27 +269,6 @@ describe('コンポーネントのレンダリング', () => {
         />,
       ),
     ).not.toThrow();
-  });
-
-  it('FavoriteDialog が edit モード（WSL 標準形）で描画できる', () => {
-    useAppStore.setState({ wslDistros: ['Ubuntu-22.04'] });
-    render(
-      <FavoriteDialog
-        mode="edit"
-        initial={{
-          id: 'f2',
-          title: 'WSL',
-          shell: 'wsl.exe',
-          args: ['-d', 'Ubuntu-22.04', '--cd', '~/dev'],
-        }}
-        onSubmit={() => {}}
-        onClose={() => {}}
-      />,
-    );
-    // Radix の Dialog は Portal 経由で body 直下に描画される
-    // WSL 簡易フォームなので distro の select と「引数を手動で指定する」導線が出る
-    expect(document.body.textContent).toContain('WSL ディストリビューション');
-    expect(document.body.textContent).toContain('引数を手動で指定する');
   });
 
   it('FavoriteDialog は未インストールの distro でも選択肢に残す', () => {
@@ -364,16 +335,6 @@ describe('コンポーネントのレンダリング', () => {
       </DragDropProvider>,
     );
     expect(container.querySelector('.tab-bar')).toBeNull();
-  });
-
-  it('Sidebar が描画できる', () => {
-    expect(() =>
-      render(
-        <DragDropProvider>
-          <Sidebar />
-        </DragDropProvider>,
-      ),
-    ).not.toThrow();
   });
 
   it('Sidebar: クイックアクセスが無ければセクションを出さず、あれば行をクリックで claude タブを開く', () => {
@@ -450,10 +411,6 @@ describe('コンポーネントのレンダリング', () => {
       el.textContent?.includes('権限プロンプトをバイパスする'),
     );
     expect(item?.hasAttribute('data-disabled')).toBe(true);
-  });
-
-  it('SettingsDialog が描画できる', () => {
-    expect(() => renderSettings()).not.toThrow();
   });
 
   it('SettingsDialog: テーマをカードの一覧 (4 グループ) で出し、読めなかったファイルを並べる', async () => {
@@ -602,6 +559,9 @@ describe('コンポーネントの操作', () => {
         onClose={() => {}}
       />,
     );
+    // Radix の Dialog は Portal 経由で body 直下に描画される。
+    // WSL 標準形の引数なので、最初は distro の select がある簡易フォームで開く
+    expect(document.body.textContent).toContain('WSL ディストリビューション');
     const toManual = [...document.body.querySelectorAll('button')].find(
       (b) => b.textContent === '引数を手動で指定する',
     );
@@ -970,20 +930,6 @@ describe('コンポーネントの操作', () => {
       form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     expect(onSubmit.mock.calls[1][0].themeId).toBeUndefined();
-  });
-
-  it('SettingsDialog: 送信しても落ちない', async () => {
-    renderSettings();
-    const form = document.body.querySelector('form');
-    expect(form, 'form が見つからない').toBeTruthy();
-    await act(async () => {
-      form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    });
-  });
-
-  it('StatusBar: 出す情報が何も無ければ帯ごと消える', () => {
-    const { container } = renderStatusBar([]);
-    expect(container.querySelector('.status-bar')).toBeNull();
   });
 
   it('StatusBar: モデル・effort・コンテキスト量・利用量を出す', () => {

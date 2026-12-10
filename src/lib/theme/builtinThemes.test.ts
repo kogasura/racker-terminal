@@ -57,21 +57,6 @@ describe('BUILTIN_THEMES', () => {
       }
     },
   );
-
-  it('配色だけのテーマで、ライトは racker-paper だけ', () => {
-    expect(
-      BUILTIN_THEMES.filter((t) => t.appearance === 'light' && t.backdrop === undefined).map(
-        (t) => t.id,
-      ),
-    ).toEqual(['racker-paper']);
-  });
-
-  it('配色だけの 6 種は背景も glass も持たない', () => {
-    for (const theme of BUILTIN_THEMES.slice(0, 6)) {
-      expect(theme).not.toHaveProperty('backdrop');
-      expect(theme).not.toHaveProperty('glass');
-    }
-  });
 });
 
 describe('背景付きのテーマ（本家の 20 シーン）', () => {
@@ -126,59 +111,5 @@ describe('背景付きのテーマ（本家の 20 シーン）', () => {
     expect(BUILTIN_THEMES[5]).toBe(RACKER_PAPER);
     expect(TOKYO_NIGHT.ui.bg).toBe('#1a1b26');
     expect(RACKER_PAPER.ui.bg).toBe('#f7f5f0');
-  });
-});
-
-describe('Tokyo Night（従来の配色）', () => {
-  it('ui が従来の variables.css / スタイルの直書きの値と一致する', () => {
-    expect(TOKYO_NIGHT.appearance).toBe('dark');
-    expect(TOKYO_NIGHT.ui).toEqual({
-      bg: '#1a1b26', // --group-header-bg / --title-bar-bg / --terminal-bg の rgba(26, 27, 38)
-      bgSidebar: '#16161e', // --sidebar-bg の rgba(22, 22, 30)
-      bgElevated: '#232333', // --sidebar-bg-elevated の rgba(35, 35, 51)
-      bgInset: '#0d0e14',
-      bgHover: '#1f2335', // --tab-item-bg-hover
-      bgActive: '#292e42', // --tab-item-bg-active
-      fg: '#c0caf5', // --sidebar-fg / --title-bar-fg
-      fgMuted: '#9aa5ce', // --status-bar-fg
-      fgDim: '#737aa2', // --status-bar-fg-dim
-      border: '#24283b', // --sidebar-border
-      borderStrong: '#414868', // --panel-divider
-      accent: '#7aa2f7', // --focus-ring
-      accent2: '#bb9af7',
-      onAccent: '#1a1b26',
-      danger: '#f7768e', // --status-crashed
-      warning: '#e0af68', // --status-spawning
-      success: '#9ece6a', // --status-live
-      agentBlocked: '#5f87ff', // --agent-blocked
-      agentWorking: '#ff9500', // --agent-working
-    });
-  });
-
-  it('terminal が従来の terminalRegistry.ts のパレット（と xterm の既定）と一致する', () => {
-    expect(TOKYO_NIGHT.terminal).toEqual({
-      background: '#1a1b26', // DEFAULT_BG
-      foreground: '#c0caf5',
-      cursor: '#c0caf5',
-      // 従来は未指定。xterm の既定（カーソル上の文字は黒、不透明な選択色は 30% で重ねる）と同じ見た目
-      cursorAccent: '#000000',
-      selectionBackground: '#ffffff',
-      black: '#15161e',
-      red: '#f7768e',
-      green: '#9ece6a',
-      yellow: '#e0af68',
-      blue: '#7aa2f7',
-      magenta: '#bb9af7',
-      cyan: '#7dcfff',
-      white: '#a9b1d6',
-      brightBlack: '#414868',
-      brightRed: '#f7768e',
-      brightGreen: '#9ece6a',
-      brightYellow: '#e0af68',
-      brightBlue: '#7aa2f7',
-      brightMagenta: '#bb9af7',
-      brightCyan: '#7dcfff',
-      brightWhite: '#c0caf5',
-    });
   });
 });

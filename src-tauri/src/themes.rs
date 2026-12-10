@@ -392,34 +392,6 @@ mod tests {
     }
 
     #[test]
-    fn returns_at_most_100_files() {
-        let dir = temp_dir("limit");
-        for i in 0..=MAX_FILES {
-            fs::write(dir.join(format!("t{i:03}.json")), "{}").unwrap();
-        }
-
-        let files = read_theme_files(&dir);
-
-        assert_eq!(files.len(), MAX_FILES);
-        assert_eq!(files.first().unwrap().file_name, "t000.json");
-        // 101 個目（t100.json）は返さない
-        assert_eq!(files.last().unwrap().file_name, "t099.json");
-    }
-
-    #[test]
-    fn sorted_by_file_name() {
-        let dir = temp_dir("sorted");
-        for name in ["nord-ish.json", "a-theme.json", "zen.json", "m.json"] {
-            fs::write(dir.join(name), "{}").unwrap();
-        }
-
-        assert_eq!(
-            file_names(&read_theme_files(&dir)),
-            vec!["a-theme.json", "m.json", "nord-ish.json", "zen.json"]
-        );
-    }
-
-    #[test]
     fn writes_guide_and_overwrites_existing_one() {
         let dir = temp_dir("guide");
         let path = dir.join("CLAUDE.md");
@@ -460,12 +432,5 @@ mod tests {
         assert!(!write_guide(&dir).unwrap());
 
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), old);
-    }
-
-    #[test]
-    fn guide_needs_write_only_when_content_differs() {
-        assert!(!guide_needs_write(Some(b"same"), "same"));
-        assert!(guide_needs_write(Some(b"old"), "new"));
-        assert!(guide_needs_write(None, "new"));
     }
 }

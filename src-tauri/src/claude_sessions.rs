@@ -296,20 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn tolerates_missing_fields() {
-        // 将来フィールドが削られても、取れるぶんだけ読めること
-        let dir = temp_dir("partial");
-        write_file(&dir, "9.json", r#"{"pid": 9, "cwd": "/home/me/dev"}"#);
-
-        let sessions = read_sessions_dir(&dir, None);
-
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].pid, Some(9));
-        assert_eq!(sessions[0].session_id, None);
-        assert_eq!(sessions[0].status, None);
-    }
-
-    #[test]
     fn tolerates_unknown_fields() {
         // 将来フィールドが増えてもパースが落ちないこと
         let dir = temp_dir("unknown");

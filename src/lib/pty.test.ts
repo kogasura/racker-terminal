@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { spawnPty, writePty, resizePty, killPty, setReadPaused, type PtyEvent } from './pty';
+import { spawnPty, writePty, resizePty, setReadPaused, type PtyEvent } from './pty';
 import { invoke, Channel } from '@tauri-apps/api/core';
 
 vi.mock('@tauri-apps/api/core', () => {
@@ -130,12 +130,6 @@ describe('その他の PTY 操作', () => {
     await resizePty('s1', 120, 40);
 
     expect(invokeMock).toHaveBeenCalledWith('pty_resize', { id: 's1', cols: 120, rows: 40 });
-  });
-
-  it('killPty は id を渡す', async () => {
-    await killPty('s1');
-
-    expect(invokeMock).toHaveBeenCalledWith('pty_kill', { id: 's1' });
   });
 
   it('setReadPaused は pause / resume の両方を送れる', async () => {

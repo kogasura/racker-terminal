@@ -47,6 +47,10 @@ pub struct ClaudeSession {
     pub version: Option<String>,
     /// `"interactive"` など、claude の起動のされ方。
     /// claude の中から起動した `claude -p` などを、タブの会話と取り違えないために使う。
+    ///
+    /// 補助的な欄なので、文字列以外で書かれていたら `None` に倒す
+    /// (1 つの欄のせいでセッションごと失わない)。
+    #[serde(default, deserialize_with = "deserialize_kind")]
     pub kind: Option<String>,
 
     /// claude のプロセスの開始時刻。Windows は FILETIME の 10 進数、
@@ -82,6 +86,18 @@ where
     Ok(match value {
         Some(serde_json::Value::Number(n)) => n.as_u64(),
         Some(serde_json::Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    })
+}
+
+/// `kind` を文字列のときだけ読む。それ以外は `None`。
+fn deserialize_kind<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::String(s)) => Some(s),
         _ => None,
     })
 }
@@ -326,6 +342,22 @@ mod tests {
             let s: ClaudeSession = serde_json::from_str(json).unwrap();
             assert_eq!(s.pid, Some(1), "{json}");
             assert_eq!(s.proc_start, None, "{json}");
+        }
+    }
+
+    #[test]
+    fn unreadable_kind_does_not_drop_the_session() {
+        // kind が文字列でなくても、セッション自体は読めること (kind が無いものとして扱う)
+        for json in [
+            r#"{"pid": 1}"#,
+            r#"{"pid": 1, "kind": null}"#,
+            r#"{"pid": 1, "kind": 5}"#,
+            r#"{"pid": 1, "kind": {"x": 1}}"#,
+            r#"{"pid": 1, "kind": ["interactive"]}"#,
+        ] {
+            let s: ClaudeSession = serde_json::from_str(json).unwrap();
+            assert_eq!(s.pid, Some(1), "{json}");
+            assert_eq!(s.kind, None, "{json}");
         }
     }
 

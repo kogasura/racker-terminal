@@ -121,6 +121,11 @@ export interface Tab {
    * status が 'live' の場合のみ設定される。
    * Tab ID（Frontend 発行）とは意図的に別物にしている。
    * Phase 3 の sleep/wake でタブ ID を保ちつつ PTY だけ付け替えるための設計。
+   *
+   * claude の照合（claudeSessions.matchSessionsToTabs のステージ 0）にも使う。
+   * Rust が PTY に環境変数 RACKER_PTY_ID として渡し、claude のプロセスがどの PTY から
+   * 起動されたかを突き止めてセッションに ptyId として返すので、これと一致すれば
+   * cd した先で起動した claude も、このタブのものだと確定できる。
    */
   ptyId?: string;
   /**
@@ -202,15 +207,18 @@ export interface Tab {
    * 観測したセッションが申告していた作業ディレクトリ。
    * Windows 側は `C:\...`、WSL 側は `/home/...` 形式。永続化対象。
    *
-   * ⚠️ **spawn 先としては絶対に使わない。復元前の整合チェック専用**。
+   * ⚠️ **spawn 先に使うのは、手動起動タブの再開とフォークだけ。しかも必ず
+   * claudeLocation.claudeLocationFor で「タブと同じ側か」「パスの形が正しいか」を
+   * 確かめてから使う**（WSL なら `--cd` の値、Windows なら spawn の cwd）。
    * `claude --resume <id>` は cwd が違っても失敗せず「前回の会話を新しい
-   * ディレクトリに対して」継続してしまうため、記録した階層とこれから開く階層が
-   * 食い違ったら復元しない、という判断にだけ使う。
+   * ディレクトリに対して」継続してしまうため、cd した先で動いていた会話は、
+   * タブの場所ではなく claude が動いていたこの場所で続ける必要がある。
+   * Claude タブ（launchClaude）は racker がタブの場所で起動するので使わない。
    *
    * tab.cwd と分けているのは、resolve_cwd (src-tauri/src/pty.rs) が存在検証をせずに
    * PathBuf 化して CommandBuilder へ渡すため。WSL の Linux パスを tab.cwd 系に
-   * 混ぜると Windows 側の spawn が失敗して crashed になる。フィールドを分けることで
-   * この事故を型と命名で構造的に禁じている。
+   * 混ぜると Windows 側の spawn が失敗して crashed になる。フィールドを分け、
+   * spawn 先にする経路を claudeLocationFor に限ることで、この事故を構造的に防いでいる。
    */
   claudeSessionCwd?: string;
   /**

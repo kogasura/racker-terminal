@@ -175,6 +175,9 @@ export async function reflectSessions(
     claudeSessionId: t.claudeSessionId,
     // `-d` を書いていない WSL タブ（既定 distro）を Windows 側と混同しないために要る
     shell: t.shell,
+    // claude を起動した PTY でタブを確定させる（照合のステージ 0）。
+    // cd した先で起動した claude や、同じフォルダのタブが複数あるときに要る
+    ptyId: t.ptyId,
   }));
   const matches = matchSessionsToTabs(sessions, tabsForMatch);
   // 表示（状態ドット）は従来どおり緩い cwd 一致のまま、

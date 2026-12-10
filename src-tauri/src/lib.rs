@@ -9,6 +9,7 @@
 // これにより `cargo clippy --all-targets` でも本番コードだけが検査される。
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod claude_owner;
 mod claude_sessions;
 mod claude_transcript;
 mod claude_usage;

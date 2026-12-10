@@ -2180,9 +2180,41 @@ describe('applyClaudeSessions — 復元の根拠', () => {
 
     const tab = useAppStore.getState().tabs[tabId];
     expect(tab.claudeSessionId).toBe('racker-issued');
-    // 表示と復帰情報は更新される（ID の優先順位だけが維持される）
-    expect(tab.claudeSessionCwd).toBe('C:\\work');
+    // live は更新されるが、場所は記録した ID の会話のものではないので書かない
+    expect(tab.claudeSessionCwd).toBeUndefined();
     expect(tab.claudeSessionLive).toBe(true);
+  });
+
+  it('Claude タブで cd 先の別の会話が採用されても、記録した ID と場所はそろったまま', () => {
+    const g = useAppStore.getState().createGroup('G');
+    const tabId = useAppStore.getState().createTab(g, {
+      shell: 'wsl.exe',
+      args: ['-d', 'Ubuntu', '--cd', '/home/me/app'],
+      launchClaude: true,
+      claudeSessionId: 'sess-1',
+    });
+    observe(tabId, { sessionId: 'sess-1', status: 'idle', cwd: '/home/me/app', distro: 'Ubuntu' });
+
+    // 同じタブで cd してから別の claude を起動した (PTY の一致で採用される)
+    observe(tabId, { sessionId: 'sess-2', status: 'busy', cwd: '/home/me/app/sub', distro: 'Ubuntu' });
+
+    const tab = useAppStore.getState().tabs[tabId];
+    expect(tab.claudeSessionId).toBe('sess-1');
+    expect(tab.claudeSessionCwd).toBe('/home/me/app');
+    expect(tab.claudeSessionDistro).toBe('Ubuntu');
+    expect(tab.claudeSessionLive).toBe(true);
+  });
+
+  it('手動起動タブで cd 先の会話を採用すると、ID と場所がそろってその会話のものになる', () => {
+    const tabId = makeInactiveTab();
+    observe(tabId, { sessionId: 'sess-1', status: 'idle', cwd: 'C:\\work' });
+
+    observe(tabId, { sessionId: 'sess-2', status: 'busy', cwd: 'C:\\work\\sub' });
+
+    const tab = useAppStore.getState().tabs[tabId];
+    expect(tab.claudeSessionId).toBe('sess-2');
+    expect(tab.claudeSessionCwd).toBe('C:\\work\\sub');
+    expect(tab.claudeSessionDistro).toBeUndefined();
   });
 
   it('relaunched に含まれる Claude タブは、観測中のセッション ID へ乗り換える', () => {
@@ -3708,7 +3740,7 @@ describe('会話のフォーク (forkClaudeTab / confirmClaudeFork / claudeLiveS
       themeId: 'ember',
     });
 
-    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+    const forkId = useAppStore.getState().forkClaudeTab(src, { sessionId: FROM })!;
 
     const s = useAppStore.getState();
     expect(s.groups.find((x) => x.id === g)!.tabIds).toEqual([first, src, forkId, last]);
@@ -3732,7 +3764,7 @@ describe('会話のフォーク (forkClaudeTab / confirmClaudeFork / claudeLiveS
   it('自分で claude を打ったタブからでも Claude タブとして開くが、権限バイパスは付けない', () => {
     const { src } = sourceTab({ cwd: 'C:\dev', bypassPermissions: true });
 
-    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+    const forkId = useAppStore.getState().forkClaudeTab(src, { sessionId: FROM })!;
 
     const tab = useAppStore.getState().tabs[forkId];
     expect(tab.launchClaude).toBe(true);
@@ -3741,12 +3773,12 @@ describe('会話のフォーク (forkClaudeTab / confirmClaudeFork / claudeLiveS
   });
 
   it('元のタブが無ければ何もしない', () => {
-    expect(useAppStore.getState().forkClaudeTab('missing', FROM)).toBeNull();
+    expect(useAppStore.getState().forkClaudeTab('missing', { sessionId: FROM })).toBeNull();
   });
 
   it('confirmClaudeFork: 記録した会話のときだけフォーク待ちを解く', () => {
     const { src } = sourceTab({ launchClaude: true });
-    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+    const forkId = useAppStore.getState().forkClaudeTab(src, { sessionId: FROM })!;
     useAppStore.getState().setClaudeSessionId(forkId, OTHER);
 
     useAppStore.getState().confirmClaudeFork(forkId, FROM);
@@ -3758,7 +3790,7 @@ describe('会話のフォーク (forkClaudeTab / confirmClaudeFork / claudeLiveS
 
   it('記録を消すと、フォーク待ちも消える (次の起動でフォークし直さない)', () => {
     const { src } = sourceTab({ launchClaude: true });
-    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+    const forkId = useAppStore.getState().forkClaudeTab(src, { sessionId: FROM })!;
 
     useAppStore.getState().clearClaudeSession(forkId);
 
@@ -3767,7 +3799,7 @@ describe('会話のフォーク (forkClaudeTab / confirmClaudeFork / claudeLiveS
 
   it('フォーク待ちのタブを閉じて戻しても、フォーク待ちのまま戻る', () => {
     const { src } = sourceTab({ launchClaude: true });
-    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+    const forkId = useAppStore.getState().forkClaudeTab(src, { sessionId: FROM })!;
     useAppStore.getState().setClaudeSessionId(forkId, OTHER);
 
     useAppStore.getState().removeTab(forkId);
@@ -3781,7 +3813,7 @@ describe('会話のフォーク (forkClaudeTab / confirmClaudeFork / claudeLiveS
 
   it('フォーク待ちは保存し、いま動いている会話の ID は保存しない', () => {
     const { src } = sourceTab({ launchClaude: true });
-    const forkId = useAppStore.getState().forkClaudeTab(src, FROM)!;
+    const forkId = useAppStore.getState().forkClaudeTab(src, { sessionId: FROM })!;
     useAppStore.getState().applyClaudeSessions(new Map([[src, { sessionId: OTHER }]]), {
       adoptable: new Set([src]),
     });
@@ -3827,6 +3859,82 @@ describe('会話のフォーク (forkClaudeTab / confirmClaudeFork / claudeLiveS
     // claude が終わった
     apply(true);
     expect(live()).toBeUndefined();
+  });
+
+  it('claudeLiveSessionId: 記録と違う会話は、記録した場所と同じ場所で動いているときだけ持つ', () => {
+    const { src } = sourceTab({ launchClaude: true, claudeSessionId: FROM, cwd: 'C:\\dev\\app' });
+    useAppStore.getState().setTabStatus(src, 'live', 'pty-1');
+    const startedAt = useAppStore.getState().tabs[src].liveSince! + 1_000;
+    const apply = (session: { sessionId: string; cwd?: string; distro?: string }) =>
+      useAppStore.getState().applyClaudeSessions(
+        new Map([[src, { ...session, startedAt }]]),
+        { adoptable: new Set([src]) },
+      );
+    const live = () => useAppStore.getState().tabs[src].claudeLiveSessionId;
+    // 発番した会話を観測して、場所を記録する
+    apply({ sessionId: FROM, cwd: 'C:\\dev\\app' });
+    expect(useAppStore.getState().tabs[src].claudeSessionCwd).toBe('C:\\dev\\app');
+
+    // cd した先で別の claude を起動した → 記録の場所でフォークすると食い違うので言い切らない
+    apply({ sessionId: OTHER, cwd: 'C:\\dev\\app\\sub' });
+    expect(live()).toBeNull();
+
+    // 同じ場所の WSL 側の会話も別物とみなす
+    apply({ sessionId: OTHER, cwd: 'C:\\dev\\app', distro: 'Ubuntu' });
+    expect(live()).toBeNull();
+
+    // 同じ場所で /clear した (区切り文字や末尾の区切りの違いは同じ場所とみなす)
+    apply({ sessionId: OTHER, cwd: 'C:/dev/app/' });
+    expect(live()).toBe(OTHER);
+  });
+
+  it('cd 先の会話のフォーク: 手動の WSL タブなら、新しいタブの --cd がその会話の場所になる', () => {
+    const { src } = sourceTab({ shell: 'wsl.exe', args: ['-d', 'Ubuntu', '--cd', '/home/me/app'] });
+
+    const forkId = useAppStore.getState().forkClaudeTab(src, {
+      sessionId: FROM, cwd: '/home/me/app/sub', distro: 'Ubuntu',
+    })!;
+
+    const s = useAppStore.getState();
+    expect(s.tabs[forkId].args).toEqual(['-d', 'Ubuntu', '--cd', '/home/me/app/sub']);
+    expect(s.tabs[forkId].cwd).toBeUndefined();
+    expect(s.tabs[forkId].claudeForkFrom).toBe(FROM);
+    // 元のタブの場所は書き換えない
+    expect(s.tabs[src].args).toEqual(['-d', 'Ubuntu', '--cd', '/home/me/app']);
+  });
+
+  it('cd 先の会話のフォーク: Windows のタブなら、新しいタブの cwd がその会話の場所になる', () => {
+    const { src } = sourceTab({ shell: 'nu', cwd: 'C:\\dev\\app', args: ['-l'] });
+
+    const forkId = useAppStore.getState().forkClaudeTab(src, { sessionId: FROM, cwd: 'C:\\dev\\app\\sub' })!;
+
+    const s = useAppStore.getState();
+    expect(s.tabs[forkId].cwd).toBe('C:\\dev\\app\\sub');
+    expect(s.tabs[forkId].args).toEqual(['-l']);
+    expect(s.tabs[src].cwd).toBe('C:\\dev\\app');
+  });
+
+  it.each([
+    ['distro が違う', { cwd: '/home/me/app/sub', distro: 'Debian' }],
+    ['WSL タブに Windows の場所', { cwd: 'C:\\dev\\app', distro: 'Ubuntu' }],
+    ['相対パス', { cwd: 'sub', distro: 'Ubuntu' }],
+    ['場所が分からない', { distro: 'Ubuntu' }],
+  ])('フォーク元の場所が使えなければ、元のタブの場所で開く (%s)', (_label, place) => {
+    const { src } = sourceTab({ shell: 'wsl.exe', args: ['-d', 'Ubuntu', '--cd', '/home/me/app'], cwd: 'C:\\Users\\me' });
+
+    const forkId = useAppStore.getState().forkClaudeTab(src, { sessionId: FROM, ...place })!;
+
+    const tab = useAppStore.getState().tabs[forkId];
+    expect(tab.args).toEqual(['-d', 'Ubuntu', '--cd', '/home/me/app']);
+    expect(tab.cwd).toBe('C:\\Users\\me');
+  });
+
+  it('フォーク元の場所が使えなければ、Windows のタブも元の場所で開く (Linux の場所)', () => {
+    const { src } = sourceTab({ shell: 'nu', cwd: 'C:\\dev\\app' });
+
+    const forkId = useAppStore.getState().forkClaudeTab(src, { sessionId: FROM, cwd: '/home/me/app' })!;
+
+    expect(useAppStore.getState().tabs[forkId].cwd).toBe('C:\\dev\\app');
   });
 
   it('claudeLiveSessionId が変わらない巡回ではタブを書き換えない (再レンダーを増やさない)', () => {

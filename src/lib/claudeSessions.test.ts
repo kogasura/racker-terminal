@@ -576,6 +576,143 @@ describe('adoptableTabIds', () => {
   });
 });
 
+describe('matchSessionsToTabs / adoptableTabIds — ステージ 0（claude を起動した PTY の一致）', () => {
+  /** 同じフォルダ（fundit-wsl）で開いた WSL タブ。PTY の id はタブごとに違う */
+  const wslTab = (id: string) => ({
+    id,
+    shell: 'wsl.exe',
+    args: ['-d', 'Ubuntu', '--cd', '/home/me/fundit-wsl'],
+    ptyId: `pty-${id}`,
+  });
+  const session = (over: Partial<ClaudeSession>): ClaudeSession => ({
+    sessionId: 's-sub',
+    cwd: '/home/me/fundit-wsl/gendama',
+    distro: 'Ubuntu',
+    startedAt: 10,
+    ...over,
+  });
+
+  it('同じフォルダにタブが 4 枚あっても、サブフォルダで動く claude は起動した PTY のタブに結びつき、採用される', () => {
+    const tabs = ['t1', 't2', 't3', 't4'].map(wslTab);
+    const sub = session({ ptyId: 'pty-t3' });
+
+    const matches = matchSessionsToTabs([sub], tabs);
+
+    expect([...matches]).toEqual([['t3', sub]]);
+    expect([...adoptableTabIds([sub], tabs, matches)]).toEqual(['t3']);
+  });
+
+  it('ptyId が一致すれば cwd が違っても採用し、同じフォルダの他のタブはそのセッションを cwd で掴まない', () => {
+    const tabs = [
+      { id: 't1', cwd: 'C:\\dev\\x', shell: 'nu', ptyId: 'pty-1' },
+      { id: 't2', cwd: 'C:\\dev\\other', shell: 'nu', ptyId: 'pty-2' },
+    ];
+    // t2 で `cd C:\dev\x` してから起動した claude（cwd は t1 と同じ）
+    const moved: ClaudeSession = { sessionId: 's1', cwd: 'C:\\dev\\x', startedAt: 10, ptyId: 'pty-2' };
+
+    const matches = matchSessionsToTabs([moved], tabs);
+
+    expect(matches.get('t2')).toBe(moved);
+    expect(matches.has('t1')).toBe(false);
+    expect([...adoptableTabIds([moved], tabs, matches)]).toEqual(['t2']);
+  });
+
+  it('PTY で確定した組は、同じフォルダの残りのタブの 1 対 1 判定を崩さない', () => {
+    const tabs = [wslTab('t1'), wslTab('t2')];
+    const byPty = session({ sessionId: 's-pty', ptyId: 'pty-t1' });
+    // PTY を突き止められなかった claude（古い claude 等）。フォルダはタブと同じ
+    const legacy = session({ sessionId: 's-old', cwd: '/home/me/fundit-wsl', startedAt: 20 });
+
+    const matches = matchSessionsToTabs([byPty, legacy], tabs);
+
+    expect(matches.get('t1')).toBe(byPty);
+    expect(matches.get('t2')).toBe(legacy);
+    expect([...adoptableTabIds([byPty, legacy], tabs, matches)].sort()).toEqual(['t1', 't2']);
+  });
+
+  it('ptyId を持つがどのタブとも一致しないセッションは、cwd 照合の対象にならず採用の集計にも数えない', () => {
+    const tabs = [wslTab('t1')];
+    // 閉じたタブの claude など。フォルダはタブと同じ
+    const orphan = session({ sessionId: 's-orphan', cwd: '/home/me/fundit-wsl', ptyId: 'pty-closed' });
+    const legacy = session({ sessionId: 's-old', cwd: '/home/me/fundit-wsl', startedAt: 20 });
+
+    expect(matchSessionsToTabs([orphan], tabs).size).toBe(0);
+
+    const matches = matchSessionsToTabs([orphan, legacy], tabs);
+    expect(matches.get('t1')).toBe(legacy);
+    // orphan を候補に数えないので、1 対 1 が成立する
+    expect(adoptableTabIds([orphan, legacy], tabs, matches).has('t1')).toBe(true);
+  });
+
+  it('ptyId が無いセッションと ptyId が無いタブは、ステージ 0 では結びつかない', () => {
+    const tabs = [{ id: 't1', cwd: 'C:\\dev\\x', shell: 'nu' }];
+    // cwd も違うので、ステージ 0 で結びつかなければどこにも付かない
+    const other: ClaudeSession = { sessionId: 's1', cwd: 'C:\\dev\\other', startedAt: 10 };
+
+    expect(matchSessionsToTabs([other], tabs).size).toBe(0);
+  });
+
+  it('同じ PTY に候補が複数あれば、タブに記録した ID のものを選ぶ', () => {
+    const tabs = [{ ...wslTab('t1'), claudeSessionId: 's-recorded' }];
+    const outer = session({ sessionId: 's-outer', startedAt: 10, ptyId: 'pty-t1' });
+    const recorded = session({ sessionId: 's-recorded', startedAt: 20, ptyId: 'pty-t1' });
+
+    expect(matchSessionsToTabs([outer, recorded], tabs).get('t1')).toBe(recorded);
+  });
+
+  it('記録した ID の候補が無ければ、開始が最も早いもの（いちばん外側の claude）を選ぶ', () => {
+    const tabs = [{ ...wslTab('t1'), claudeSessionId: 's-gone' }];
+    const inner = session({ sessionId: 's-inner', startedAt: 20, ptyId: 'pty-t1' });
+    const outer = session({ sessionId: 's-outer', startedAt: 10, ptyId: 'pty-t1' });
+    const unknown = session({ sessionId: 's-unknown', startedAt: undefined, ptyId: 'pty-t1' });
+
+    expect(matchSessionsToTabs([unknown, inner, outer], tabs).get('t1')).toBe(outer);
+  });
+
+  it('kind が interactive 以外（claude の中から起動した claude -p 等）は選ばない', () => {
+    const tabs = [wslTab('t1')];
+    const print = session({ sessionId: 's-print', startedAt: 5, kind: 'print', ptyId: 'pty-t1' });
+    const interactive = session({ sessionId: 's-main', startedAt: 10, kind: 'interactive', ptyId: 'pty-t1' });
+
+    expect(matchSessionsToTabs([print, interactive], tabs).get('t1')).toBe(interactive);
+    // 対話の claude が無くても、interactive 以外は掴まない（cwd でも拾わない）
+    expect(matchSessionsToTabs([print], tabs).size).toBe(0);
+  });
+
+  it('kind を書かない古い claude は対話とみなして結びつける', () => {
+    const tabs = [wslTab('t1')];
+    const old = session({ ptyId: 'pty-t1', kind: undefined });
+
+    expect(matchSessionsToTabs([old], tabs).get('t1')).toBe(old);
+  });
+
+  it('ID 一致（ステージ 1）より ptyId 一致を優先する', () => {
+    const tabs = [{ ...wslTab('t1'), claudeSessionId: 's-recorded' }];
+    // 記録した会話は別の場所で動いていて、このタブの PTY では別の claude が動いている
+    const recorded = session({ sessionId: 's-recorded', startedAt: 5 });
+    const inPty = session({ sessionId: 's-in-pty', startedAt: 10, ptyId: 'pty-t1' });
+
+    expect(matchSessionsToTabs([recorded, inPty], tabs).get('t1')).toBe(inPty);
+  });
+
+  it('記録した会話が別のタブの PTY で動いていれば、ID 一致でこのタブには結びつけない（2 か所で再開しない）', () => {
+    const tabs = [{ ...wslTab('t1'), claudeSessionId: 's-recorded' }, wslTab('t2')];
+    const recorded = session({ sessionId: 's-recorded', ptyId: 'pty-t2' });
+
+    const matches = matchSessionsToTabs([recorded], tabs);
+
+    expect(matches.get('t2')).toBe(recorded);
+    expect(matches.has('t1')).toBe(false);
+  });
+
+  it('null が紛れ込んだ ptyId 同士は一致とみなさない', () => {
+    const tabs = [{ id: 't1', cwd: 'C:\\dev\\x', ptyId: null as unknown as string }];
+    const s = { sessionId: 's1', cwd: 'C:\\dev\\other', ptyId: null } as unknown as ClaudeSession;
+
+    expect(matchSessionsToTabs([s], tabs).size).toBe(0);
+  });
+});
+
 describe('coveredTabIds', () => {
   const tabs = [
     { id: 'win', cwd: 'C:\\dev' },
@@ -651,6 +788,19 @@ describe('listClaudeSessions', () => {
     // 値があるフィールドは素通しする
     expect(got?.[0].sessionId).toBe(SID);
     expect(got?.[0].updatedAt).toBe(200);
+  });
+
+  it('Rust から null で届いた ptyId・kind は undefined に正規化し、値があれば素通しする', async () => {
+    vi.mocked(invoke).mockResolvedValue([
+      { sessionId: SID, cwd: 'C:\\dev', startedAt: 10, ptyId: null, kind: null },
+      { sessionId: SID, cwd: 'C:\\dev', startedAt: 10, ptyId: 'pty-1', kind: 'interactive' },
+    ]);
+
+    const got = await listClaudeSessions([]);
+    expect(got?.[0].ptyId).toBeUndefined();
+    expect(got?.[0].kind).toBeUndefined();
+    expect(got?.[1].ptyId).toBe('pty-1');
+    expect(got?.[1].kind).toBe('interactive');
   });
 
   it('81: 正規化した Windows セッションは Windows タブと照合できる（distro null の回帰）', async () => {

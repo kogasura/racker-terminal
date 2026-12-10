@@ -219,6 +219,10 @@ function sourceTabWithClearedConversation() {
     cwd: CWD,
     shell: 'nu',
   });
+  // 発番した会話は /clear の前に観測済みで、その場所が記録されている
+  useAppStore.setState((s) => ({
+    tabs: { ...s.tabs, [sourceId]: { ...s.tabs[sourceId], claudeSessionCwd: CWD } },
+  }));
   useAppStore.getState().setTabStatus(sourceId, 'live', 'pty-1');
   vi.setSystemTime(RELAUNCHED_AT + 1_000);
   const live: ClaudeSession = {
@@ -244,7 +248,7 @@ describe('会話のフォーク — 元のタブで動いている会話から�
     expect(claudeForkSourceId(source)).toBe(MANUAL);
 
     // 2. 新しいタブは元の直後に開き、権限バイパスも引き継ぐ
-    const forkId = useAppStore.getState().forkClaudeTab(sourceId, MANUAL)!;
+    const forkId = useAppStore.getState().forkClaudeTab(sourceId, { sessionId: MANUAL })!;
     const group = useAppStore.getState().groups.find((g) => g.tabIds.includes(sourceId))!;
     expect(group.tabIds).toEqual([sourceId, forkId]);
     expect(useAppStore.getState().activeTabId).toBe(forkId);
@@ -281,7 +285,7 @@ describe('会話のフォーク — 元のタブで動いている会話から�
     const { sourceId, live } = sourceTabWithClearedConversation();
     transcriptsExist([RECORDED, MANUAL]);
     await pollOnce([live]);
-    const forkId = useAppStore.getState().forkClaudeTab(sourceId, MANUAL)!;
+    const forkId = useAppStore.getState().forkClaudeTab(sourceId, { sessionId: MANUAL })!;
     computeClaudeLaunch(forkId, undefined);
     const forked = useAppStore.getState().tabs[forkId].claudeSessionId!;
     useAppStore.getState().setTabStatus(forkId, 'live', 'pty-2');
@@ -298,7 +302,7 @@ describe('会話のフォーク — 元のタブで動いている会話から�
     const { sourceId, live } = sourceTabWithClearedConversation();
     transcriptsExist([RECORDED, MANUAL]);
     await pollOnce([live]);
-    const forkId = useAppStore.getState().forkClaudeTab(sourceId, MANUAL)!;
+    const forkId = useAppStore.getState().forkClaudeTab(sourceId, { sessionId: MANUAL })!;
     computeClaudeLaunch(forkId, undefined);
     const forked = useAppStore.getState().tabs[forkId].claudeSessionId!;
     vi.mocked(invoke).mockClear();
@@ -352,7 +356,7 @@ describe('会話のフォーク — 画面の会話を言い切れないとき�
     const { sourceId, live } = sourceTabWithClearedConversation();
     transcriptsExist([RECORDED, MANUAL]);
     await pollOnce([live]);
-    const forkId = useAppStore.getState().forkClaudeTab(sourceId, MANUAL)!;
+    const forkId = useAppStore.getState().forkClaudeTab(sourceId, { sessionId: MANUAL })!;
     computeClaudeLaunch(forkId, undefined);
     const forked = useAppStore.getState().tabs[forkId].claudeSessionId!;
     useAppStore.getState().setTabStatus(forkId, 'live', 'pty-2');
@@ -375,5 +379,49 @@ describe('会話のフォーク — 画面の会話を言い切れないとき�
     transcriptsExist([RECORDED, MANUAL, forked]);
     await poll({ ...idle, status: 'busy' });
     expect(useAppStore.getState().tabs[forkId].claudeForkFrom).toBeUndefined();
+  });
+});
+
+describe('reflectSessions — cd した先で手動起動した claude を、起動したタブに記録する', () => {
+  const FUNDIT = '/home/me/fundit-wsl';
+
+  /** 同じフォルダで開いた WSL の手動タブを 4 枚作り、それぞれの PTY を起動済みにする。 */
+  function fourWslTabsInSameFolder(): string[] {
+    const g = useAppStore.getState().createGroup('G');
+    return [1, 2, 3, 4].map((n) => {
+      const tabId = useAppStore.getState().createTab(g, {
+        shell: 'wsl.exe',
+        args: ['-d', 'Ubuntu', '--cd', FUNDIT],
+      });
+      useAppStore.getState().setTabStatus(tabId, 'live', `pty-${n}`);
+      return tabId;
+    });
+  }
+
+  it('サブフォルダで動く claude が PTY で確定し、そのタブだけに ID と cd 先のフォルダが記録される', async () => {
+    const tabIds = fourWslTabsInSameFolder();
+    const session: ClaudeSession = {
+      sessionId: MANUAL,
+      cwd: `${FUNDIT}/gendama`,
+      distro: 'Ubuntu',
+      status: 'idle',
+      startedAt: LIVE_SINCE,
+      updatedAt: LIVE_SINCE,
+      ptyId: 'pty-3',
+      kind: 'interactive',
+    };
+
+    await reflectSessions([session], ['Ubuntu'], new Set(), () => false);
+
+    const tabs = useAppStore.getState().tabs;
+    const target = tabs[tabIds[2]];
+    expect(target.claudeSessionId).toBe(MANUAL);
+    expect(target.claudeSessionCwd).toBe(`${FUNDIT}/gendama`);
+    expect(target.claudeSessionDistro).toBe('Ubuntu');
+    expect(target.claudeSessionLive).toBe(true);
+    // 同じフォルダの他のタブは、そのセッションを掴まない
+    for (const other of [tabIds[0], tabIds[1], tabIds[3]]) {
+      expect(tabs[other].claudeSessionId).toBeUndefined();
+    }
   });
 });

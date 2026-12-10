@@ -18,6 +18,10 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::claude_owner;
+use crate::pty::PtyManager;
 
 /// Claude Code が `~/.claude/sessions/<pid>.json` に書き出すセッション情報。
 ///
@@ -41,6 +45,18 @@ pub struct ClaudeSession {
     pub name: Option<String>,
     /// Claude Code のバージョン。形式変更を検知したいときの手がかりとして返す。
     pub version: Option<String>,
+    /// `"interactive"` など、claude の起動のされ方。
+    /// claude の中から起動した `claude -p` などを、タブの会話と取り違えないために使う。
+    pub kind: Option<String>,
+
+    /// claude のプロセスの開始時刻。Windows は FILETIME の 10 進数、
+    /// Linux は `/proc/<pid>/stat` の 22 欄目 (starttime)。
+    ///
+    /// pid の使い回しを見分けるために Rust の中だけで使う (claude_owner.rs)。
+    /// 文字列で書かれることも数値で書かれることもあるので両方受け、読めない値は
+    /// `None` に倒す (1 つの欄のせいでセッションごと失わない)。
+    #[serde(default, skip_serializing, deserialize_with = "deserialize_proc_start")]
+    pub proc_start: Option<u64>,
 
     /// どこで見つけたセッションか。Windows 側は `None`、WSL 側は distro 名。
     ///
@@ -48,6 +64,26 @@ pub struct ClaudeSession {
     /// cwd を Windows パスとして解釈するか Linux パスとして解釈するかの判別に使う。
     #[serde(default)]
     pub distro: Option<String>,
+
+    /// この claude を起動したタブの PTY の id (`pty_spawn` が返した id)。突き止められなければ `None`。
+    ///
+    /// **racker が付与する** (claude_owner.rs)。ファイルに同名の欄があっても読まない:
+    /// フロントはこれが一致したものを無条件で採用するので、外から書き込めてはいけない。
+    #[serde(skip_deserializing)]
+    pub pty_id: Option<String>,
+}
+
+/// `procStart` を文字列・数値のどちらでも読む。それ以外や読めない値は `None`。
+fn deserialize_proc_start<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::Number(n)) => n.as_u64(),
+        Some(serde_json::Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    })
 }
 
 /// セッションディレクトリ 1 つぶんを読む。
@@ -111,12 +147,18 @@ fn wsl_session_dirs(distro: &str) -> Vec<PathBuf> {
 ///
 /// 読み取りに失敗した環境は黙って飛ばし、取れたぶんだけを返す。
 ///
+/// 各セッションには、起動元のタブの PTY の id (`ptyId`) を突き止めて付ける
+/// (claude_owner.rs)。突き止められなかったものは `null` のまま返す。
+///
 /// `(async)` は必須。これが無いとメインスレッドで実行される。この関数は
 /// `\\wsl.localhost\` (9P 経由のネットワークファイルシステム) を走査するため、
 /// WSL が停止中・応答不良のときは `read_dir` が数秒返らない。2 秒ごとに
 /// 呼ばれるので、メインスレッドで動かすとウィンドウが慢性的に固まる。
 #[tauri::command(async)]
-pub fn list_claude_sessions(distros: Vec<String>) -> Vec<ClaudeSession> {
+pub fn list_claude_sessions(
+    pty: tauri::State<PtyManager>,
+    distros: Vec<String>,
+) -> Vec<ClaudeSession> {
     let mut out = vec![];
 
     // Windows 側 (%USERPROFILE%\.claude\sessions)
@@ -126,13 +168,24 @@ pub fn list_claude_sessions(distros: Vec<String>) -> Vec<ClaudeSession> {
     }
 
     // WSL 側 (\\wsl.localhost\<distro>\home\<user>\.claude\sessions)
-    for distro in distros {
-        for dir in wsl_session_dirs(&distro) {
-            out.extend(read_sessions_dir(&dir, Some(&distro)));
+    for distro in &distros {
+        for dir in wsl_session_dirs(distro) {
+            out.extend(read_sessions_dir(&dir, Some(distro)));
         }
     }
 
+    claude_owner::assign_pty_ids(&mut out, &pty.live_shells(), &distros, now_ms());
     out
+}
+
+/// 現在時刻 (Unix ms)。取れなければ `i64::MAX` にして、すべてを鮮度切れ扱いにする
+/// (判定しない側に倒す)。
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]
@@ -247,6 +300,60 @@ mod tests {
         write_file(&dir, "9.json", r#"{"pid": 9, "brandNewField": {"a": 1}}"#);
 
         assert_eq!(read_sessions_dir(&dir, None).len(), 1);
+    }
+
+    #[test]
+    fn reads_kind() {
+        let s: ClaudeSession = serde_json::from_str(FULL).unwrap();
+        assert_eq!(s.kind.as_deref(), Some("interactive"));
+    }
+
+    #[test]
+    fn reads_proc_start_as_string_or_number() {
+        // Windows の claude は FILETIME を文字列で書く。数値で書かれても読めること
+        let s: ClaudeSession =
+            serde_json::from_str(r#"{"pid": 1, "procStart": "134087654321098765"}"#).unwrap();
+        assert_eq!(s.proc_start, Some(134_087_654_321_098_765));
+
+        let s: ClaudeSession = serde_json::from_str(r#"{"pid": 1, "procStart": 98765}"#).unwrap();
+        assert_eq!(s.proc_start, Some(98765));
+    }
+
+    #[test]
+    fn unreadable_proc_start_does_not_drop_the_session() {
+        // procStart が読めなくても、セッション自体は読めること (判定しないだけ)
+        for json in [
+            r#"{"pid": 1}"#,
+            r#"{"pid": 1, "procStart": null}"#,
+            r#"{"pid": 1, "procStart": "abc"}"#,
+            r#"{"pid": 1, "procStart": -5}"#,
+            r#"{"pid": 1, "procStart": {"x": 1}}"#,
+        ] {
+            let s: ClaudeSession = serde_json::from_str(json).unwrap();
+            assert_eq!(s.pid, Some(1), "{json}");
+            assert_eq!(s.proc_start, None, "{json}");
+        }
+    }
+
+    #[test]
+    fn pty_id_in_the_file_is_ignored() {
+        // ptyId は racker が突き止めて付けるもの。ファイルに書かれていても信じない
+        let s: ClaudeSession = serde_json::from_str(r#"{"pid": 1, "ptyId": "forged"}"#).unwrap();
+        assert_eq!(s.pty_id, None);
+    }
+
+    #[test]
+    fn serializes_pty_id_and_kind_for_the_front() {
+        let mut s: ClaudeSession =
+            serde_json::from_str(r#"{"pid": 1, "kind": "interactive", "procStart": "5"}"#).unwrap();
+        let json = serde_json::to_value(&s).unwrap();
+        // 突き止められなければ null で届く
+        assert_eq!(json["ptyId"], serde_json::Value::Null);
+        assert_eq!(json["kind"], "interactive");
+
+        s.pty_id = Some("pty-a".to_string());
+        let json = serde_json::to_value(&s).unwrap();
+        assert_eq!(json["ptyId"], "pty-a");
     }
 
     #[test]

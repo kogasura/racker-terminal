@@ -1,4 +1,5 @@
 import type { Tab } from '../types';
+import { claudeLocationFor } from './claudeLocation';
 import { cwdMatches, isSessionId, tabDistro, type TabForMatch } from './claudeSessions';
 import { isWslShell } from './profileTemplates';
 
@@ -21,8 +22,15 @@ export type ClaudeLaunchPlan =
   | { kind: 'none' }
   /** 新しい会話を始める。UUID の発番と保存は呼び出し側の責務。 */
   | { kind: 'new' }
-  /** 既存の会話を再開する。**ここから新規発番は絶対に起きない**。 */
-  | { kind: 'resume'; sessionId: string; bypass: boolean }
+  /**
+   * 既存の会話を再開する。**ここから新規発番は絶対に起きない**。
+   *
+   * `cwd` は、手動起動タブで **claude が動いていた場所へ移して再開するときだけ** 入る
+   * （タブの場所で再開するときはキーごと無い）。WSL タブなら `--cd` に渡す Linux パス、
+   * それ以外は spawn の cwd に入れる Windows パス。claudeLocation.claudeLocationFor で
+   * 同じ側か・パスの形を確かめた値しか入らない。
+   */
+  | { kind: 'resume'; sessionId: string; bypass: boolean; cwd?: string }
   /**
    * 別の会話からフォークして始める (`--resume <from> --fork-session --session-id <id>`)。
    * `sessionId` が無ければフォーク先の ID の発番と保存は呼び出し側の責務
@@ -73,41 +81,48 @@ function tabForCwdCheck(tab: ClaudeLaunchTab): TabForMatch {
 }
 
 /**
- * 手動起動タブ（launchClaude が true でないタブ）を復元してよいか。
+ * 手動起動タブ（launchClaude が true でないタブ）を、どこで復元するか。復元しないなら null。
  *
- * 3 つのゲートをすべて通ったときだけ true:
+ * 次のゲートをすべて通ったときだけ場所を返す:
  *
  * 1. **live** — 前回 racker を閉じた時点で claude が動いていたか。
  *    自分で `/exit` していたら次の巡回で false に落ちるので、
  *    「終わらせたタブが勝手に復活する」ことがない。
  * 2. **鮮度** — 記録そのものが古すぎないか（MANUAL_RESUME_MAX_AGE_MS 参照）。
  *    未設定も「いつの観測か分からない」として落とす（安全側）。
- * 3. **階層の一致** — 記録した「claude が動いていた階層」と、
- *    これから spawn する階層が一致するか。**`claude --resume <id>` は cwd が
- *    違っても失敗せず、前回の会話を新しいディレクトリに対して継続する**
- *    （実機で確認済み）ため、これが唯一の防御になる。claude を抜けたあとに
- *    `cd` して別リポジトリへ移動したタブで、前の会話が勝手に再開すると
- *    その続きで指示したファイル操作が別リポジトリに対して走ってしまう。
+ * 3. **場所** — 会話を、claude が動いていた場所で続けられるか。
+ *    **`claude --resume <id>` は cwd が違っても失敗せず、前回の会話を新しい
+ *    ディレクトリに対して継続する**（実機で確認済み）。別のフォルダで続くと、
+ *    その続きで指示したファイル操作が別リポジトリに対して走ってしまう。そこで:
+ *    - 記録した階層がタブの階層と一致する（claudeSessions.cwdMatches）なら、タブの場所で再開する
+ *      （戻り値は `{}`。場所を移さない）
+ *    - 一致しなくても、記録した場所が使える（claudeLocation.claudeLocationFor が
+ *      同じ側・パスの形を確かめた）なら、**その場所へ移して**再開する。cd した先で
+ *      起動した claude も、claude が動いていたフォルダで会話が続く
+ *    - どちらでもなければ復元しない
  *
- * 3 の判定は claudeSessions.cwdMatches を **import して共有する**。
- * 照合（matchSessionsToTabs）・採用（adoptableTabIds）・ここ、の 3 箇所が
- * 同じ述語を使うので、「照合では一致とみなしたのに復元時には不一致」という
- * 食い違いが原理的に起きない。
+ * 階層の一致を先に見るのは、同じ場所を指すのに書き方だけ違う記録（大文字小文字、
+ * WSL の `--cd ~` とホームの絶対パスなど）で、わざわざ起動引数を書き換えないため。
+ * 一致の判定は claudeSessions.cwdMatches を **import して共有する**ので、
+ * PTY で確かめられなかったセッションについて「照合では一致とみなしたのに
+ * 復元時には不一致」という食い違いが原理的に起きない。
  */
-function isManualResumable(
+function manualResumeLocation(
   tab: ClaudeLaunchTab,
   opts: { now: number; maxAgeMs?: number },
-): boolean {
-  if (tab.claudeSessionLive !== true) return false;
+): { cwd?: string } | null {
+  if (tab.claudeSessionLive !== true) return null;
 
   const seenAt = tab.claudeSeenAt;
   const maxAgeMs = opts.maxAgeMs ?? MANUAL_RESUME_MAX_AGE_MS;
-  if (seenAt === undefined || opts.now - seenAt > maxAgeMs) return false;
+  if (seenAt === undefined || opts.now - seenAt > maxAgeMs) return null;
 
-  return cwdMatches(tabForCwdCheck(tab), {
-    cwd: tab.claudeSessionCwd,
-    distro: tab.claudeSessionDistro,
-  });
+  const rec = { cwd: tab.claudeSessionCwd, distro: tab.claudeSessionDistro };
+  if (cwdMatches(tabForCwdCheck(tab), rec)) return {};
+
+  const loc = claudeLocationFor(tab, rec);
+  if (loc === null) return null;
+  return { cwd: loc.kind === 'windows' ? loc.cwd : loc.dir };
 }
 
 /** Claude タブ (launchClaude=true) の起動方法。planClaudeLaunch の表の上 3 行。 */
@@ -194,8 +209,9 @@ export function claudeForkSource(
  * | それ以外 | ID なし | none |
  * | それ以外 | claudeSessionLive !== true | none（自分で /exit した） |
  * | それ以外 | claudeSeenAt が maxAgeMs 超 / 未設定 | none |
- * | それ以外 | 記録した階層と食い違う | none |
- * | それ以外 | 上記をすべて通過 | resume（bypass = false） |
+ * | それ以外 | 記録した階層と一致 | resume（bypass = false。タブの場所で） |
+ * | それ以外 | 階層は違うが、記録した場所が使える | resume（bypass = false。cwd = 記録した場所） |
+ * | それ以外 | 階層が違い、記録した場所も使えない | none |
  *
  * 手動タブの resume に bypass を付けないのは、ユーザーが
  * `claude --dangerously-skip-permissions` と打っていたかどうかが
@@ -209,7 +225,9 @@ export function planClaudeLaunch(
   opts: { now: number; maxAgeMs?: number },
 ): ClaudeLaunchPlan {
   // launchClaude=true の Claude タブは従来どおり。手動タブ向けのゲート
-  // (live / 鮮度 / 階層一致) は一切適用しない。ID は racker 自身が発番したもので
+  // (live / 鮮度 / 場所) は一切適用せず、場所も移さない (racker がタブの場所で
+  // 起動した claude なので、ずれる正当な理由がない。記録したフォルダが消えていても
+  // 新しい会話へ倒れて会話を失わない)。ID は racker 自身が発番したもので
   // 取り違えようがなく、ユーザーは「このタブは claude で開く」と明示しているため。
   // ID の形は **resume を組み立てる直前にもう一度**確かめる（claudeSessions の
   // 入口でも捨てているが、ここは「シェルへ渡す最後の関門」なので二重に守る）。
@@ -220,6 +238,8 @@ export function planClaudeLaunch(
   // **`new` には決して倒さない**（自動起動 OFF のタブで勝手に claude が立ち上がる）。
   const sessionId = tab.claudeSessionId;
   if (!isSessionId(sessionId)) return { kind: 'none' };
-  if (!isManualResumable(tab, opts)) return { kind: 'none' };
-  return { kind: 'resume', sessionId, bypass: false };
+  const where = manualResumeLocation(tab, opts);
+  if (where === null) return { kind: 'none' };
+  // 場所を移さないときは cwd をキーごと入れない (`{ cwd: undefined }` にしない)
+  return { kind: 'resume', sessionId, bypass: false, ...where };
 }

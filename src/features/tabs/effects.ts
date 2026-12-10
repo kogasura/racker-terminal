@@ -164,7 +164,7 @@ const handlers: HandlerMap = {
         console.warn('[fork-claude-session] フォーク元の会話ログが無いため開かない:', source.sessionId);
         return;
       }
-      useAppStore.getState().forkClaudeTab(effect.tabId, source.sessionId);
+      useAppStore.getState().forkClaudeTab(effect.tabId, source);
     })();
   },
 

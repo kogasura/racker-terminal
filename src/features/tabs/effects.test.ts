@@ -332,6 +332,34 @@ describe('tabs effects', () => {
     fork.restore();
   });
 
+  it('fork-claude-session: フォーク元の会話が動いていた場所ごと forkClaudeTab に渡す', async () => {
+    const { invoke } = await import('@tauri-apps/api/core');
+    vi.mocked(invoke).mockResolvedValueOnce(true);
+    const fork = stubAction('forkClaudeTab');
+    useAppStore.setState((s) => ({
+      tabs: {
+        ...s.tabs,
+        t1: {
+          ...s.tabs.t1,
+          shell: 'wsl.exe',
+          args: ['-d', 'Ubuntu', '--cd', '/home/me/app'],
+          claudeSessionId: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab',
+          // cd した先で動いていた会話
+          claudeSessionCwd: '/home/me/app/sub',
+          claudeSessionDistro: 'Ubuntu',
+        },
+      },
+    }));
+
+    boot().send({ type: 'tabs/claude-fork-requested', tabId: 't1' });
+
+    await vi.waitFor(() => expect(fork.calls).toHaveLength(1));
+    expect(fork.calls[0]).toEqual(['t1', {
+      sessionId: 'aab34766-6f27-4fce-ba6d-3c77f2dbcfab', cwd: '/home/me/app/sub', distro: 'Ubuntu',
+    }]);
+    fork.restore();
+  });
+
   it('fork-claude-session: 会話の記録が無いタブでは何もしない', async () => {
     const { invoke } = await import('@tauri-apps/api/core');
     vi.mocked(invoke).mockClear();

@@ -16,7 +16,7 @@
   overflow: hidden;
 }
 
-/* タブの並び。溢れたら横スクロールし、+ ボタンは常に右端に残る */
+/* タブの並び。溢れたら横スクロールする */
 .tab-bar__tabs {
   display: flex;
   align-items: stretch;

@@ -816,8 +816,8 @@ function pickInitialGroup(
  *
  * グループは前回終了時の選択 (persistedGroupId) を復元する。これが無い / 既に
  * 消えている場合だけ、タブを持つ最初のグループへフォールバックする。
- * 前回と違うフォルダで起動すると、そのまま Ctrl+T したときに意図しない
- * グループへタブが入るため、選択の復元は「どこにタブを作るか」の一貫性の一部。
+ * 前回と違うフォルダで起動すると、そのままお気に入りなどからタブを開いたときに
+ * 意図しないグループへタブが入るため、選択の復元は「どこにタブを作るか」の一貫性の一部。
  */
 function initialSelection(
   groups: Group[],
@@ -879,9 +879,7 @@ interface AppActions {
   /**
    * 指定フォルダを cwd にした新しいタブを spawn し、そのタブ ID を返す。
    * Windows Explorer の「Racker Terminal で開く」コンテキストメニューから使う。
-   * - 既定お気に入りが設定されている場合は、その shell / args / env / Claude 設定を
-   *   引き継ぎつつ cwd だけを指定フォルダに差し替える。
-   * - 既定お気に入りが無い場合は、フォルダ名をタイトルにした plain タブを開く。
+   * フォルダ名をタイトルにした plain タブ (既定シェル) を開く。
    */
   spawnAtPath: (path: string) => string;
   /**
@@ -1044,22 +1042,6 @@ interface AppActions {
   updateSettings: (patch: Partial<Settings>) => void;
 
   /**
-   * 既定お気に入りを設定する (null で解除)。
-   * 存在しない favId が渡された場合は no-op。
-   * Phase 4 P-H で追加。
-   */
-  setDefaultFavorite: (favId: string | null) => void;
-
-  /**
-   * 既定お気に入りで新規タブを spawn する。
-   * - settings.defaultFavoriteId が設定されていて、その favorite が存在する → spawnFavorite を呼ぶ
-   * - そうでなければ createTab(undefined, { userTitle: 'Terminal' }) で plain タブを作成
-   * - 返り値: 作成したタブの ID
-   * Phase 4 P-H で追加。
-   */
-  spawnDefaultOrNew: () => string;
-
-  /**
    * インストール済 WSL distro 一覧を更新する。
    * App 起動時に listWslDistros() から取得した値をセットする。
    * persist 対象外（ランタイム状態）。
@@ -1182,18 +1164,8 @@ export const useAppStore = create<Store>()(
     return id;
   },
 
-  removeFavorite: (favId) => {
-    set((state) => {
-      const isDefault = state.settings.defaultFavoriteId === favId;
-      return {
-        favorites: state.favorites.filter((f) => f.id !== favId),
-        // 削除対象が defaultFavoriteId と一致する場合は併せてクリアする (R3)
-        settings: isDefault
-          ? { ...state.settings, defaultFavoriteId: undefined }
-          : state.settings,
-      };
-    });
-  },
+  removeFavorite: (favId) =>
+    set((state) => ({ favorites: state.favorites.filter((f) => f.id !== favId) })),
 
   updateFavorite: (favId, patch) =>
     set((state) => {
@@ -1230,28 +1202,8 @@ export const useAppStore = create<Store>()(
     });
   },
 
-  spawnAtPath: (path) => {
-    const state = get();
-    const { defaultFavoriteId } = state.settings;
-    // 既定お気に入りがあれば、その設定を引き継ぎつつ cwd を上書きして開く。
-    if (defaultFavoriteId) {
-      const fav = state.favorites.find((f) => f.id === defaultFavoriteId);
-      if (fav) {
-        return get().createTab(undefined, {
-          userTitle: fav.defaultTabTitle ?? fav.title,
-          shell: fav.shell,
-          cwd: path,
-          args: fav.args ? [...fav.args] : undefined,
-          env: fav.env ? { ...fav.env } : undefined,
-          launchClaude: fav.launchClaude,
-          bypassPermissions: fav.bypassPermissions,
-          themeId: fav.themeId,
-        });
-      }
-    }
-    // 既定お気に入りなし → フォルダ名をタイトルにした plain タブ
-    return get().createTab(undefined, { userTitle: pathBasename(path), cwd: path });
-  },
+  spawnAtPath: (path) =>
+    get().createTab(undefined, { userTitle: pathBasename(path), cwd: path }),
 
   setActiveTab: (tabId) =>
     set((state) => {
@@ -1467,7 +1419,7 @@ export const useAppStore = create<Store>()(
         // フォールバック先は必ず同じグループのタブ (selectFallbackTab 参照)。
         // グループ内の最後のタブを閉じた場合 (newActiveTabId が null) は
         // syncGroupSelection が空を返し、そのグループの選択が維持される
-        // （空のまま留まり、次の Ctrl+T はこのグループに入る）。
+        // （空のまま留まり、次に開いたタブはこのグループに入る）。
         ...syncGroupSelection(newTabs, state.lastActiveTabByGroup, newActiveTabId),
       };
     });
@@ -1731,33 +1683,6 @@ export const useAppStore = create<Store>()(
   updateSettings: (patch) =>
     set((state) => ({ settings: { ...state.settings, ...patch } })),
 
-  setDefaultFavorite: (favId) => {
-    set((state) => {
-      // null の場合は解除
-      if (favId === null) {
-        return { settings: { ...state.settings, defaultFavoriteId: undefined } };
-      }
-      // 存在しない favId は no-op
-      if (!state.favorites.some((f) => f.id === favId)) return {};
-      return { settings: { ...state.settings, defaultFavoriteId: favId } };
-    });
-  },
-
-  spawnDefaultOrNew: () => {
-    const state = get();
-    const { defaultFavoriteId } = state.settings;
-    if (defaultFavoriteId) {
-      const fav = state.favorites.find((f) => f.id === defaultFavoriteId);
-      if (fav) {
-        const tabId = state.spawnFavorite(defaultFavoriteId);
-        // spawnFavorite は favorite が存在する場合必ず string を返す
-        return tabId as string;
-      }
-    }
-    // defaultFavoriteId 未設定 or favorite が削除済 → plain Terminal タブ
-    return get().createTab(undefined, { userTitle: 'Terminal' });
-  },
-
   setWslDistros: (distros) => set({ wslDistros: distros }),
 
   setQuickAccess: (folders) => set({ quickAccess: folders }),
@@ -1852,7 +1777,7 @@ export const useAppStore = create<Store>()(
         }
 
         // v1 → v6 は optional フィールドの追加のみでデータ変換が不要なため、分岐を持たない。
-        //   v1 → v2: settings.defaultFavoriteId
+        //   v1 → v2: settings.defaultFavoriteId (廃止済み。保存データに残っていても読まない)
         //   v2 → v3: Tab.args / Favorite.args
         //   v3 → v4: Tab.launchClaude / Tab.claudeSessionId / Favorite.launchClaude
         //   v4 → v5: activeGroupId (未保存なら initialSelection がフォールバックする)
@@ -1900,7 +1825,7 @@ export const useAppStore = create<Store>()(
         favorites: state.favorites,
         settings: state.settings,
         // 選択中グループだけは保存する。再起動で別のフォルダに飛ぶと、そのまま
-        // Ctrl+T したときに意図しないグループへタブが入るため。
+        // タブを開いたときに意図しないグループへタブが入るため。
         activeGroupId: state.activeGroupId,
         // activeTabId / editingId / wslDistros / quickAccess は OFF
         // updater は store ではなく features/updater の Mediator が持つ。

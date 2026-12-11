@@ -40,7 +40,6 @@ export interface TabsState {
 /** 裁定を通ったコマンド。実行は effects.ts の担当。 */
 export type TabsEffect =
   | { readonly kind: 'close-active' }
-  | { readonly kind: 'create-tab' }
   | { readonly kind: 'create-group' }
   | { readonly kind: 'activate-tab'; readonly tabId: string }
   | { readonly kind: 'close-tab'; readonly tabId: string }
@@ -56,10 +55,8 @@ export type TabsEffect =
   | { readonly kind: 'start-editing-group'; readonly groupId: string }
   | { readonly kind: 'rename-group'; readonly groupId: string; readonly title: string }
   | { readonly kind: 'close-group'; readonly groupId: string }
-  | { readonly kind: 'create-tab-in-group'; readonly groupId: string }
   | { readonly kind: 'spawn-favorite-by-id'; readonly favoriteId: string }
   | { readonly kind: 'remove-favorite'; readonly favoriteId: string }
-  | { readonly kind: 'toggle-default-favorite'; readonly favoriteId: string }
   | { readonly kind: 'add-favorite'; readonly favorite: Omit<Favorite, 'id'> }
   | {
       readonly kind: 'update-favorite';
@@ -83,7 +80,6 @@ export type TabsEffect =
     }
   | { readonly kind: 'navigate'; readonly direction: NavigateDirection }
   | { readonly kind: 'restore' }
-  | { readonly kind: 'spawn-default' }
   | { readonly kind: 'toggle-sidebar' };
 
 export const initialState: TabsState = { input: 'accepting', drag: null };
@@ -152,15 +148,10 @@ const handlers: HandlerMap = {
   'tabs/restore-requested': (state) =>
     accepting(state) ? dispatch(state, { kind: 'restore' }) : null,
 
-  'tabs/spawn-default-requested': (state) =>
-    accepting(state) ? dispatch(state, { kind: 'spawn-default' }) : null,
-
   'tabs/sidebar-toggle-requested': (state) =>
     accepting(state) ? dispatch(state, { kind: 'toggle-sidebar' }) : null,
 
   // --- ポインタ由来。入力モードで止めない (events.ts の TabsPointerIntent 参照) -----
-  'tabs/tab-create-requested': (state) => dispatch(state, { kind: 'create-tab' }),
-
   'tabs/group-create-requested': (state) => dispatch(state, { kind: 'create-group' }),
 
   'tabs/tab-activated': (state, event) =>
@@ -205,9 +196,6 @@ const handlers: HandlerMap = {
   'tabs/group-close-requested': (state, event) =>
     dispatch(state, { kind: 'close-group', groupId: event.groupId }),
 
-  'tabs/tab-create-in-group-requested': (state, event) =>
-    dispatch(state, { kind: 'create-tab-in-group', groupId: event.groupId }),
-
   'tabs/sidebar-toggle-clicked': (state) => dispatch(state, { kind: 'toggle-sidebar' }),
 
   'tabs/edit-stopped': (state) => dispatch(state, { kind: 'stop-editing' }),
@@ -232,9 +220,6 @@ const handlers: HandlerMap = {
 
   'tabs/favorite-remove-requested': (state, event) =>
     dispatch(state, { kind: 'remove-favorite', favoriteId: event.favoriteId }),
-
-  'tabs/favorite-default-toggled': (state, event) =>
-    dispatch(state, { kind: 'toggle-default-favorite', favoriteId: event.favoriteId }),
 
   'tabs/favorite-added': (state, event) =>
     dispatch(state, { kind: 'add-favorite', favorite: event.favorite }),

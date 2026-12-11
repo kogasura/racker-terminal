@@ -91,6 +91,12 @@ describe('handleCtrlKey', () => {
       expect(dispatch(key({ code: 'KeyQ' })).handled).toBe(true);
     });
 
+    it('Ctrl+T（アプリでは使わない。ターミナルへ流す）', () => {
+      const r = dispatch(key({ code: 'KeyT' }));
+      expect(r.handled).toBe(true);
+      expect(r.emitted).toEqual([]);
+    });
+
     it('Ctrl+Shift+ 数字以外', () => {
       expect(dispatch(key({ shiftKey: true, code: 'KeyZ' })).handled).toBe(true);
     });
@@ -112,10 +118,7 @@ describe('handleCtrlKey', () => {
       ]);
     });
 
-    it('Ctrl+T / Ctrl+Shift+T（Ctrl+T が暴発しない）', () => {
-      expect(dispatch(key({ code: 'KeyT' })).emitted).toEqual([
-        { type: 'tabs/spawn-default-requested' },
-      ]);
+    it('Ctrl+Shift+T', () => {
       expect(dispatch(key({ shiftKey: true, code: 'KeyT' })).emitted).toEqual([
         { type: 'tabs/restore-requested' },
       ]);

@@ -25,8 +25,6 @@ export type TabsIntent =
   | { readonly type: 'tabs/navigate-requested'; readonly direction: NavigateDirection }
   /** 最後に閉じたタブを復元する (Ctrl+Shift+T) */
   | { readonly type: 'tabs/restore-requested' }
-  /** 既定タブを開く (Ctrl+T) */
-  | { readonly type: 'tabs/spawn-default-requested' }
   /** 左サイドバーの表示 / 非表示を切り替える (Ctrl+Shift+B) */
   | { readonly type: 'tabs/sidebar-toggle-requested' };
 
@@ -38,8 +36,6 @@ export type TabsIntent =
  * そもそも無いため、止める理由がない。
  */
 export type TabsPointerIntent =
-  /** 選択中グループに新しいタブを足す (タブバーの +) */
-  | { readonly type: 'tabs/tab-create-requested' }
   /** 新しいグループを作って選択する (サイドバーの + New Group) */
   | { readonly type: 'tabs/group-create-requested' }
   /** タブをクリックして選んだ */
@@ -74,8 +70,6 @@ export type TabsPointerIntent =
   | { readonly type: 'tabs/group-renamed'; readonly groupId: string; readonly title: string }
   /** グループを閉じる */
   | { readonly type: 'tabs/group-close-requested'; readonly groupId: string }
-  /** 指定グループに新しいタブを足す (グループの右クリックメニュー) */
-  | { readonly type: 'tabs/tab-create-in-group-requested'; readonly groupId: string }
   /**
    * 左サイドバーの開閉ボタンを押した (タイトルバー左端)。
    *
@@ -104,8 +98,6 @@ export type TabsPointerIntent =
   | { readonly type: 'tabs/quick-access-bypass-toggled'; readonly path: string }
   /** クイックアクセスの一覧を読み直したい (エクスプローラー側でピン留めを変えたあと) */
   | { readonly type: 'tabs/quick-access-refresh-requested' }
-  /** 既定のお気に入りを切り替える (既定なら解除、そうでなければ設定) */
-  | { readonly type: 'tabs/favorite-default-toggled'; readonly favoriteId: string }
   /** お気に入りを新規登録する */
   | { readonly type: 'tabs/favorite-added'; readonly favorite: Omit<Favorite, 'id'> }
   /** お気に入りの内容を書き換える */

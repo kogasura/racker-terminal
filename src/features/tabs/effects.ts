@@ -108,15 +108,8 @@ const handlers: HandlerMap = {
 
   restore: (state) => state.restoreLastClosedTab(),
 
-  'spawn-default': (state) => state.spawnDefaultOrNew(),
-
   // 開閉状態は設定として保存する (再起動しても隠したまま)
   'toggle-sidebar': (state) => state.updateSettings({ sidebarHidden: !state.settings.sidebarHidden }),
-
-  'create-tab': (state) => {
-    // グループが 1 つも無い起動直後は何もしない (タブバー自体が出ていない)
-    if (state.activeGroupId) state.createTab(state.activeGroupId);
-  },
 
   'activate-tab': (state, effect) => state.setActiveTab(effect.tabId),
 
@@ -186,17 +179,9 @@ const handlers: HandlerMap = {
 
   'close-group': (state, effect) => state.removeGroup(effect.groupId),
 
-  'create-tab-in-group': (state, effect) => state.createTab(effect.groupId),
-
   'spawn-favorite-by-id': (state, effect) => state.spawnFavorite(effect.favoriteId),
 
   'remove-favorite': (state, effect) => state.removeFavorite(effect.favoriteId),
-
-  'toggle-default-favorite': (state, effect) => {
-    // 既定なら解除、そうでなければ設定
-    const isDefault = state.settings.defaultFavoriteId === effect.favoriteId;
-    state.setDefaultFavorite(isDefault ? null : effect.favoriteId);
-  },
 
   'add-favorite': (state, effect) => {
     state.addFavorite(effect.favorite);
@@ -278,7 +263,7 @@ const handlers: HandlerMap = {
     // 既存タイトルの最大値を見る必要がある (nextNewGroupTitle)。
     const id = state.createGroup(nextNewGroupTitle(state.groups));
     // 作ったグループをそのまま選択する。選択が前のグループに残っていると、
-    // 直後の Ctrl+T や横タブバーの + が古いグループにタブを作ってしまう。
+    // 直後にお気に入りやフォルダから開いたタブが古いグループに入ってしまう。
     state.setActiveGroup(id);
   },
 };

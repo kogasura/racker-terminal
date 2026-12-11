@@ -354,12 +354,6 @@
   line-height: 1;
 }
 
-/* Phase 4 P-H: 既定お気に入りのアイコン（警告色 = Tokyo Night では yellow） */
-.favorite-item__icon--default {
-  color: var(--rk-warning);
-  opacity: 1;
-}
-
 .favorite-item__title {
   flex: 1;
   overflow: hidden;

@@ -843,7 +843,7 @@ describe('appStore', () => {
 
   // --- spawnAtPath ---
   describe('spawnAtPath', () => {
-    it('既定お気に入りが無い場合はフォルダ名タイトルの plain タブを開く', () => {
+    it('フォルダ名タイトルの plain タブを開く', () => {
       useAppStore.getState().createGroup();
       const tabId = useAppStore.getState().spawnAtPath('C:\\work\\myproj');
       const tab = useAppStore.getState().tabs[tabId];
@@ -854,36 +854,18 @@ describe('appStore', () => {
       expect(tab.shell).toBeUndefined();
     });
 
-    it('既定お気に入りがある場合は shell/args/env を引き継ぎ cwd を上書きする', () => {
+    it('廃止した既定お気に入り (defaultFavoriteId) が保存データに残っていても読まない', () => {
       useAppStore.getState().createGroup();
-      const favId = useAppStore.getState().addFavorite({
-        title: 'PS',
-        shell: 'pwsh',
-        cwd: '/original',
-        args: ['-NoLogo'],
-        env: { X: '1' },
-        defaultTabTitle: 'PowerShell',
-      });
-      useAppStore.getState().setDefaultFavorite(favId);
-
-      const tabId = useAppStore.getState().spawnAtPath('D:\\here');
-      const tab = useAppStore.getState().tabs[tabId];
-      expect(tab.shell).toBe('pwsh');
-      expect(tab.cwd).toBe('D:\\here'); // お気に入りの cwd ではなく指定フォルダ
-      expect(tab.args).toEqual(['-NoLogo']);
-      expect(tab.env).toEqual({ X: '1' });
-      expect(tab.userTitle).toBe('PowerShell');
-    });
-
-    it('既定お気に入り ID が存在しない場合は plain タブにフォールバックする', () => {
-      useAppStore.getState().createGroup();
+      const favId = useAppStore.getState().addFavorite({ title: 'PS', shell: 'pwsh', launchClaude: true });
       useAppStore.setState((s) => ({
-        settings: { ...s.settings, defaultFavoriteId: 'ghost' },
+        settings: { ...s.settings, defaultFavoriteId: favId } as typeof s.settings,
       }));
       const tabId = useAppStore.getState().spawnAtPath('/tmp/x');
       const tab = useAppStore.getState().tabs[tabId];
       expect(tab.cwd).toBe('/tmp/x');
       expect(tab.userTitle).toBe('x');
+      expect(tab.shell).toBeUndefined();
+      expect(tab.launchClaude).toBeFalsy();
     });
   });
 
@@ -1113,7 +1095,7 @@ describe('appStore', () => {
 
       const after = useAppStore.getState();
       expect(after.tabs[t1].groupId).toBe(g2);
-      // 空になっても選択は G1 に留まる（次の Ctrl+T は G1 に入る）
+      // 空になっても選択は G1 に留まる（次に開いたタブは G1 に入る）
       expect(after.activeGroupId).toBe(g1);
       expect(after.activeTabId).toBeNull();
     });
@@ -1256,102 +1238,6 @@ describe('appStore', () => {
     });
   });
 
-  // --- setDefaultFavorite ---
-  describe('setDefaultFavorite', () => {
-    it('有効な favId を渡すと settings.defaultFavoriteId が更新される', () => {
-      const favId = useAppStore.getState().addFavorite({ title: 'WSL' });
-      useAppStore.getState().setDefaultFavorite(favId);
-      expect(useAppStore.getState().settings.defaultFavoriteId).toBe(favId);
-    });
-
-    it('null を渡すと settings.defaultFavoriteId が undefined になる', () => {
-      const favId = useAppStore.getState().addFavorite({ title: 'WSL' });
-      useAppStore.getState().setDefaultFavorite(favId);
-      useAppStore.getState().setDefaultFavorite(null);
-      expect(useAppStore.getState().settings.defaultFavoriteId).toBeUndefined();
-    });
-
-    it('存在しない favId は no-op（settings が変わらない）', () => {
-      const settingsBefore = useAppStore.getState().settings;
-      useAppStore.getState().setDefaultFavorite('non-existent-fav');
-      expect(useAppStore.getState().settings).toBe(settingsBefore);
-    });
-  });
-
-  // --- removeFavorite (defaultFavoriteId クリア) ---
-  describe('removeFavorite — defaultFavoriteId のクリア', () => {
-    it('削除対象が defaultFavoriteId と一致する場合、defaultFavoriteId が undefined になる', () => {
-      const favId = useAppStore.getState().addFavorite({ title: 'WSL' });
-      useAppStore.getState().setDefaultFavorite(favId);
-      expect(useAppStore.getState().settings.defaultFavoriteId).toBe(favId);
-
-      useAppStore.getState().removeFavorite(favId);
-
-      expect(useAppStore.getState().settings.defaultFavoriteId).toBeUndefined();
-      expect(useAppStore.getState().favorites).toHaveLength(0);
-    });
-
-    it('削除対象が defaultFavoriteId と異なる場合、defaultFavoriteId は変わらない', () => {
-      const fav1 = useAppStore.getState().addFavorite({ title: 'WSL' });
-      const fav2 = useAppStore.getState().addFavorite({ title: 'PowerShell' });
-      useAppStore.getState().setDefaultFavorite(fav1);
-
-      useAppStore.getState().removeFavorite(fav2);
-
-      expect(useAppStore.getState().settings.defaultFavoriteId).toBe(fav1);
-      expect(useAppStore.getState().favorites).toHaveLength(1);
-    });
-  });
-
-  // --- spawnDefaultOrNew ---
-  describe('spawnDefaultOrNew', () => {
-    it('defaultFavoriteId 未設定時は plain Terminal タブが作成される', () => {
-      useAppStore.getState().createGroup();
-      const tabId = useAppStore.getState().spawnDefaultOrNew();
-
-      expect(tabId).toBeTruthy();
-      const tab = useAppStore.getState().tabs[tabId];
-      expect(tab).toBeDefined();
-      expect(tab.userTitle).toBe('Terminal');
-      expect(tab.shell).toBeUndefined();
-    });
-
-    it('defaultFavoriteId が設定されていて favorite が存在する場合、その favorite で spawn される', () => {
-      useAppStore.getState().createGroup();
-      const favId = useAppStore.getState().addFavorite({
-        title: 'WSL',
-        shell: 'wsl.exe',
-        cwd: '/home/user',
-        env: { WSL_DISTRO: 'Ubuntu' },
-      });
-      useAppStore.getState().setDefaultFavorite(favId);
-
-      const tabId = useAppStore.getState().spawnDefaultOrNew();
-
-      expect(tabId).toBeTruthy();
-      const tab = useAppStore.getState().tabs[tabId];
-      expect(tab).toBeDefined();
-      expect(tab.shell).toBe('wsl.exe');
-      expect(tab.cwd).toBe('/home/user');
-      expect(tab.env).toEqual({ WSL_DISTRO: 'Ubuntu' });
-    });
-
-    it('defaultFavoriteId が設定されていても favorite が削除済の場合は plain Terminal タブ', () => {
-      useAppStore.getState().createGroup();
-      const favId = useAppStore.getState().addFavorite({ title: 'WSL', shell: 'wsl.exe' });
-      // settings に直接 defaultFavoriteId をセットして favorite が存在しない状態を作る
-      useAppStore.setState((s) => ({
-        settings: { ...s.settings, defaultFavoriteId: favId },
-        favorites: [],  // favorites を空にして「削除済」を模倣
-      }));
-
-      const tabId = useAppStore.getState().spawnDefaultOrNew();
-
-      const tab = useAppStore.getState().tabs[tabId];
-      expect(tab.userTitle).toBe('Terminal');
-      expect(tab.shell).toBeUndefined();
-    });
-  });
 });
 
 // --- selectFallbackTab ---
@@ -1751,7 +1637,7 @@ describe('グループ選択 (activeGroupId)', () => {
 
   // --- 新規タブは「サイドバーで選択中のグループ」に作られる ---
   //
-  // Ctrl+T / タイトルバーの + / お気に入り / フォルダを開く は groupId を渡さずに
+  // お気に入り / フォルダを開く / クイックアクセス は groupId を渡さずに
   // createTab を呼ぶ。ここで activeGroupId ではなく「アクティブタブの所属グループ」を
   // 見ていると、タブが 1 つも無いグループを選んでいる間 (activeTabId === null) に
   // groups[0] へフォールバックし、別のグループにタブができてしまう。
@@ -1766,17 +1652,6 @@ describe('グループ選択 (activeGroupId)', () => {
 
     expect(useAppStore.getState().tabs[tabId].groupId).toBe(empty);
     expect(useAppStore.getState().groups.find((g) => g.id === empty)?.tabIds).toEqual([tabId]);
-  });
-
-  it('Ctrl+T (spawnDefaultOrNew) も選択中の空グループにタブを作る', () => {
-    const g1 = useAppStore.getState().createGroup('G1');
-    useAppStore.getState().createTab(g1);
-    const empty = useAppStore.getState().createGroup('Empty');
-    useAppStore.getState().setActiveGroup(empty);
-
-    const tabId = useAppStore.getState().spawnDefaultOrNew();
-
-    expect(useAppStore.getState().tabs[tabId].groupId).toBe(empty);
   });
 
   it('お気に入り起動も選択中の空グループにタブを作る', () => {
@@ -2595,7 +2470,7 @@ describe('persist onRehydrateStorage 整合性ガード', () => {
     expect(state.editingId).toBeNull();
   });
 
-  // 再起動で別のフォルダに飛ぶと、そのまま Ctrl+T したときに意図しない
+  // 再起動で別のフォルダに飛ぶと、そのままタブを開いたときに意図しない
   // グループへタブが入るため、選択したグループは保存して復元する
   it('保存された activeGroupId のグループを選択して復元する', () => {
     const state = {
@@ -3276,16 +3151,6 @@ describe('テーマ (themeId)', () => {
     const tabId = useAppStore.getState().spawnFavorite(favId);
 
     expect(useAppStore.getState().tabs[tabId!].themeId).toBeUndefined();
-  });
-
-  it('spawnAtPath: 既定お気に入りの themeId を引き継ぐ', () => {
-    useAppStore.getState().createGroup();
-    const favId = useAppStore.getState().addFavorite({ title: 'Ember', themeId: 'racker-ember' });
-    useAppStore.getState().setDefaultFavorite(favId);
-
-    const tabId = useAppStore.getState().spawnAtPath('C:\\work');
-
-    expect(useAppStore.getState().tabs[tabId].themeId).toBe('racker-ember');
   });
 
   it('duplicateTab: 複製先に themeId が残る', () => {

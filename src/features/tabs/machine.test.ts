@@ -16,7 +16,6 @@ const COMMANDS: readonly TabsEvent[] = [
   { type: 'tabs/close-active-requested' },
   { type: 'tabs/navigate-requested', direction: 'next' },
   { type: 'tabs/restore-requested' },
-  { type: 'tabs/spawn-default-requested' },
   { type: 'tabs/sidebar-toggle-requested' },
 ];
 
@@ -50,9 +49,6 @@ describe('tabs machine', () => {
       );
       expect(effectsOf(initialState, { type: 'tabs/restore-requested' })).toEqual([
         { kind: 'restore' },
-      ]);
-      expect(effectsOf(initialState, { type: 'tabs/spawn-default-requested' })).toEqual([
-        { kind: 'spawn-default' },
       ]);
     });
 
@@ -132,7 +128,6 @@ describe('tabs machine', () => {
     // メニューが開いているときにボタンを押せば、まずメニューが閉じてから
     // クリックが届く。キーボードと違って誤爆の経路が無いので止める理由がない。
     const POINTER_COMMANDS: readonly TabsEvent[] = [
-      { type: 'tabs/tab-create-requested' },
       { type: 'tabs/group-create-requested' },
       { type: 'tabs/favorite-spawn-requested', favoriteId: 'f1' },
       { type: 'tabs/sidebar-toggle-clicked' },

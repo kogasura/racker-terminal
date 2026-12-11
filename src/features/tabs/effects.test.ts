@@ -76,32 +76,14 @@ describe('tabs effects', () => {
     expect(useAppStore.getState().activeTabId).toBe('t1');
   });
 
-  it('restore / spawn-default: それぞれ対応する action を 1 回だけ呼ぶ', () => {
-    const spawn = stubAction('spawnDefaultOrNew');
+  it('restore: restoreLastClosedTab を 1 回だけ呼ぶ', () => {
     const restore = stubAction('restoreLastClosedTab');
     const m = boot();
 
-    m.send({ type: 'tabs/spawn-default-requested' });
-    expect(spawn.calls).toHaveLength(1);
-    expect(restore.calls).toHaveLength(0);
-
     m.send({ type: 'tabs/restore-requested' });
     expect(restore.calls).toHaveLength(1);
-    expect(spawn.calls).toHaveLength(1);
 
-    spawn.restore();
     restore.restore();
-  });
-
-  it('create-tab: 選択中グループにタブを足す', () => {
-    boot().send({ type: 'tabs/tab-create-requested' });
-    const group = useAppStore.getState().groups.find((g) => g.id === 'g1');
-    expect(group?.tabIds).toHaveLength(3);
-  });
-
-  it('create-tab: グループが無ければ何もしない', () => {
-    useAppStore.setState({ activeGroupId: null });
-    expect(() => boot().send({ type: 'tabs/tab-create-requested' })).not.toThrow();
   });
 
   it('create-group: 連番を振って作り、そのまま選択する', () => {
@@ -111,7 +93,7 @@ describe('tabs effects', () => {
     const state = useAppStore.getState();
     expect(state.groups).toHaveLength(2);
     expect(state.groups[1].title).toBe('New Group 1');
-    // 作ったグループを選んでおかないと、直後の Ctrl+T が古いグループにタブを作る
+    // 作ったグループを選んでおかないと、直後にお気に入りから開いたタブが古いグループに入る
     expect(state.activeGroupId).toBe(state.groups[1].id);
 
     // 連番は既存タイトルの最大値を見る（削除 → 追加で番号が崩れない）
@@ -224,9 +206,6 @@ describe('tabs effects', () => {
 
     m.send({ type: 'tabs/group-renamed', groupId: 'g1', title: 'フォルダ' });
     expect(useAppStore.getState().groups[0].title).toBe('フォルダ');
-
-    m.send({ type: 'tabs/tab-create-in-group-requested', groupId: 'g1' });
-    expect(useAppStore.getState().groups[0].tabIds).toHaveLength(3);
   });
 
   it('group-activated: 選択中グループが変わる', () => {
@@ -235,22 +214,6 @@ describe('tabs effects', () => {
     }));
     boot().send({ type: 'tabs/group-activated', groupId: 'g2' });
     expect(useAppStore.getState().activeGroupId).toBe('g2');
-  });
-
-  it('既定のお気に入りはトグルになる（既定なら解除）', () => {
-    const m = boot();
-    m.send({
-      type: 'tabs/favorite-added',
-      favorite: { title: 'A', shell: 'nu' } as never,
-    });
-    const favId = useAppStore.getState().favorites[0].id;
-
-    m.send({ type: 'tabs/favorite-default-toggled', favoriteId: favId });
-    expect(useAppStore.getState().settings.defaultFavoriteId).toBe(favId);
-
-    // 解除は undefined になる (store 側が null を undefined に畳む)
-    m.send({ type: 'tabs/favorite-default-toggled', favoriteId: favId });
-    expect(useAppStore.getState().settings.defaultFavoriteId).toBeUndefined();
   });
 
   it('お気に入りの追加 / 書き換え / 削除が store に届く', () => {
@@ -472,22 +435,22 @@ describe('tabs effects', () => {
   });
 
   it('コンテキストメニュー表示中はどのコマンドも store に届かない', () => {
-    const spawn = stubAction('spawnDefaultOrNew');
+    const restore = stubAction('restoreLastClosedTab');
     const m = boot();
 
     m.send({ type: 'tabs/context-menu-opened' });
-    m.send({ type: 'tabs/spawn-default-requested' });
+    m.send({ type: 'tabs/restore-requested' });
     m.send({ type: 'tabs/close-active-requested' });
 
-    expect(spawn.calls).toHaveLength(0);
+    expect(restore.calls).toHaveLength(0);
     expect(useAppStore.getState().tabs.t1).toBeDefined();
 
     // 閉じれば通るようになる
     m.send({ type: 'tabs/context-menu-closed' });
-    m.send({ type: 'tabs/spawn-default-requested' });
-    expect(spawn.calls).toHaveLength(1);
+    m.send({ type: 'tabs/restore-requested' });
+    expect(restore.calls).toHaveLength(1);
 
-    spawn.restore();
+    restore.restore();
   });
 });
 

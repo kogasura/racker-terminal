@@ -97,8 +97,7 @@ interface KeyBinding {
 }
 
 /**
- * Ctrl 系のキーバインド。**先頭から順に評価し、最初に match したものだけを実行する**ので
- * 並び順に意味がある（例: Ctrl+Shift+T を Ctrl+T より先に置く）。
+ * Ctrl 系のキーバインド。**先頭から順に評価し、最初に match したものだけを実行する**。
  */
 const CTRL_KEY_BINDINGS: KeyBinding[] = [
   {

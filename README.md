@@ -85,7 +85,6 @@ Claude Code の中で同じことを知るには `/status` や `/usage` を打�
 
 | ショートカット | 動作 |
 |---|---|
-| `Ctrl+T` | 既定タブ（既定のお気に入り）を開く |
 | `Ctrl+Shift+T` | 閉じたタブを復元（最大 10 個、再起動でクリア） |
 | `Ctrl+Shift+W` | アクティブタブを閉じる |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 次 / 前のタブへ移動 |

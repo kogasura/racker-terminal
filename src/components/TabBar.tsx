@@ -1,8 +1,6 @@
 import { memo } from 'react';
 import { SortableContext, horizontalListSortingStrategy } from '@dnd-kit/sortable';
-import { useEmit } from '../architecture/chain';
 import { useTabsView } from '../features/tabs/TabsRoot';
-import type { TabsEvent } from '../features/tabs/events';
 import { TabItem } from './TabItem';
 import '../styles/tab-bar.css';
 
@@ -19,7 +17,6 @@ import '../styles/tab-bar.css';
  */
 export const TabBar = memo(function TabBar() {
   const { tabBar } = useTabsView();
-  const emit = useEmit<TabsEvent>();
   const { visible, tabIds, activeTabId } = tabBar;
 
   // 出すかどうかは View モデルが決めている。
@@ -43,17 +40,6 @@ export const TabBar = memo(function TabBar() {
           ))}
         </SortableContext>
       </div>
-
-      {/* 選択中グループに新規タブを追加する。タブ 0 のグループでもこれだけは出す */}
-      <button
-        type="button"
-        className="tab-bar__new-btn"
-        onClick={() => emit({ type: 'tabs/tab-create-requested' })}
-        title="新しいタブ"
-        aria-label="新しいタブ"
-      >
-        +
-      </button>
     </div>
   );
 });

@@ -128,23 +128,8 @@ describe('selectGroup', () => {
 });
 
 describe('selectFavorites', () => {
-  const favs = [
-    { id: 'f1', title: 'A', shell: 'nu' },
-    { id: 'f2', title: 'B', shell: 'nu' },
-  ] as never as Parameters<typeof selectFavorites>[0];
-
   it('空なら isEmpty', () => {
-    expect(selectFavorites([], null)).toEqual({ items: [], isEmpty: true });
-  });
-
-  it('既定のお気に入りに印を付ける', () => {
-    const vm = selectFavorites(favs, 'f2');
-    expect(vm.items.map((i) => i.isDefault)).toEqual([false, true]);
-    expect(vm.isEmpty).toBe(false);
-  });
-
-  it('既定が未設定ならどれにも印が付かない', () => {
-    expect(selectFavorites(favs, undefined).items.every((i) => !i.isDefault)).toBe(true);
+    expect(selectFavorites([])).toEqual({ items: [], isEmpty: true });
   });
 
   it('claude を起動するお気に入りにだけ claude の印を付ける', () => {
@@ -153,11 +138,9 @@ describe('selectFavorites', () => {
       { id: 'f2', title: 'B', shell: 'nu', launchClaude: false },
       { id: 'f3', title: 'C', shell: 'nu' },
     ] as never as Parameters<typeof selectFavorites>[0];
-    expect(selectFavorites(mixed, null).items.map((i) => i.launchClaude)).toEqual([
-      true,
-      false,
-      false,
-    ]);
+    const vm = selectFavorites(mixed);
+    expect(vm.items.map((i) => i.launchClaude)).toEqual([true, false, false]);
+    expect(vm.isEmpty).toBe(false);
   });
 });
 

@@ -324,14 +324,15 @@ describe('コンポーネントのレンダリング', () => {
 
   // TabBar / Sidebar は D&D のコンテキスト (DndContext) も要るため、
   // DragDropProvider ごと包んで描画する。
-  it('TabBar が描画できる', () => {
-    expect(() =>
-      render(
-        <DragDropProvider>
-          <TabBar />
-        </DragDropProvider>,
-      ),
-    ).not.toThrow();
+  it('TabBar が描画でき、新規タブの + は出さない', () => {
+    const { container } = render(
+      <DragDropProvider>
+        <TabBar />
+      </DragDropProvider>,
+    );
+    expect(container.querySelector('.tab-bar')).not.toBeNull();
+    // 新しいタブはお気に入り・📁・クイックアクセスから開く。タブバーからの追加導線は廃止した
+    expect(container.querySelector('button[aria-label="新しいタブ"]')).toBeNull();
   });
 
   it('TitleBar: 新規タブの + / ▼ は出さず、サイドバー開閉とウィンドウ操作は残す', () => {

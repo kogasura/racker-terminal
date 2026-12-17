@@ -4,6 +4,9 @@ import type { TabsIntent } from '../features/tabs/events';
 import type { TerminalRuntime } from '../lib/terminalRegistry';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn().mockResolvedValue(null) }));
+vi.mock('../lib/clipboardPaste', () => ({
+  readClipboardInput: vi.fn(async (isWsl: boolean) => (isWsl ? 'wsl-input' : 'win-input')),
+}));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn().mockResolvedValue(undefined) }));
 
 /**
@@ -52,7 +55,7 @@ function key(init: Partial<KeyboardEvent> & { code?: string; key?: string }): Ke
 /** ディスパッチを 1 回走らせ、戻り値と送出されたイベントを返す。 */
 function dispatch(
   e: KeyboardEvent,
-  opts?: { runtime?: TerminalRuntime; suspended?: boolean },
+  opts?: { runtime?: TerminalRuntime; suspended?: boolean; isWsl?: boolean },
 ): { handled: boolean; emitted: TabsIntent[]; runtime: TerminalRuntime } {
   const emitted: TabsIntent[] = [];
   const runtime = opts?.runtime ?? makeRuntime();
@@ -61,6 +64,7 @@ function dispatch(
     runtime,
     (event) => emitted.push(event),
     opts?.suspended ?? false,
+    opts?.isWsl ?? false,
   );
   return { handled, emitted, runtime };
 }
@@ -141,6 +145,14 @@ describe('handleCtrlKey', () => {
       const r = dispatch(key({ shiftKey: true, code: 'Enter' }));
       expect(r.handled).toBe(true);
       expect(written(r.runtime)).toEqual([]);
+    });
+
+    it('Ctrl+V はクリップボードから作った文字列を書き込む（タブの種類も伝える）', async () => {
+      const win = dispatch(key({ code: 'KeyV' }));
+      const wsl = dispatch(key({ code: 'KeyV' }), { isWsl: true });
+      expect(win.handled).toBe(false);
+      await vi.waitFor(() => expect(written(win.runtime)).toEqual(['win-input']));
+      await vi.waitFor(() => expect(written(wsl.runtime)).toEqual(['wsl-input']));
     });
 
     it('Ctrl+C は選択が無ければ素通しする（SIGINT を通す）', () => {

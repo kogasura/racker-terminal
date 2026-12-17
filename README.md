@@ -90,7 +90,7 @@ Claude Code の中で同じことを知るには `/status` や `/usage` を打�
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 次 / 前のタブへ移動 |
 | `Ctrl+Shift+B` | 左サイドバーの表示 / 非表示（タイトルバー左端のボタンでも切り替え可） |
 | `Ctrl+C` | 選択範囲をコピー（選択なしのときは SIGINT） |
-| `Ctrl+V` | クリップボードから貼り付け |
+| `Ctrl+V` | クリップボードから貼り付け（スクリーンショットなどの画像は、保存したファイルのパスを入力） |
 | `Ctrl+Enter` | 改行を挿入（ESC+CR。Mac の `Option+Enter` 相当） |
 | `Ctrl+クリック` | URL を既定ブラウザで開く（`http:` / `https:` のみ） |
 

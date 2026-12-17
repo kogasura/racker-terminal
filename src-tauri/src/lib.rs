@@ -18,6 +18,7 @@ mod file_link;
 mod git_pr;
 mod job;
 mod launch;
+mod pasted_image;
 mod proc;
 mod pty;
 mod quick_access;
@@ -86,6 +87,7 @@ pub fn run() {
             scrollback::delete_scrollback,
             scrollback::prune_scrollback,
             file_link::open_file_link,
+            pasted_image::save_pasted_image,
             themes::list_user_themes,
             themes::ensure_themes_dir,
             themes::open_themes_dir,

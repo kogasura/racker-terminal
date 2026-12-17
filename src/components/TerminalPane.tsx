@@ -18,6 +18,8 @@ import {
   type TerminalRuntime,
 } from '../lib/terminalRegistry';
 import { resizePty } from '../lib/pty';
+import { readClipboardInput } from '../lib/clipboardPaste';
+import { isWslShell } from '../lib/profileTemplates';
 import type { PtyEvent } from '../lib/pty';
 import { loadScrollback, RESTORE_BANNER, toRestorableScreen } from '../lib/scrollback';
 import '../styles/terminal.css';
@@ -93,7 +95,7 @@ interface KeyBinding {
    * 実行する。戻り値は attachCustomKeyEventHandler のもの。
    * false → xterm が通常処理しない、true → 通常処理を継続。
    */
-  run: (e: KeyboardEvent, runtime: TerminalRuntime) => boolean;
+  run: (e: KeyboardEvent, runtime: TerminalRuntime, isWsl: boolean) => boolean;
 }
 
 /**
@@ -102,19 +104,19 @@ interface KeyBinding {
 const CTRL_KEY_BINDINGS: KeyBinding[] = [
   {
     // Ctrl+V: クリップボードから貼り付け (v0.5 改善)
+    // 画像だけのとき (スクリーンショット等) は、保存したファイルのパスを入力する。
     // Windows ターミナル慣習に合わせて Ctrl+V を有効化。Ctrl+Shift+V は予約 (Linux 慣習用)。
     // runtime.writeInput を使うことで spawn 中 (ptyHandle 未確定) でも pendingInputs に積まれる。
     // codeIs により Aqua Voice 等の合成 Ctrl+V（e.code 空）でも貼り付けが発動する。
     match: (e, codeIs) => !e.shiftKey && codeIs('KeyV', 'v'),
-    run: (e, runtime) => {
+    run: (e, runtime, isWsl) => {
       e.preventDefault();
-      navigator.clipboard
-        .readText()
+      readClipboardInput(isWsl)
         .then((text) => {
           if (text) runtime.writeInput(text);
         })
         .catch((err) => {
-          console.warn('[TerminalPane] clipboard.readText failed:', err);
+          console.warn('[TerminalPane] paste failed:', err);
         });
       return false;
     },
@@ -177,12 +179,14 @@ const CTRL_KEY_BINDINGS: KeyBinding[] = [
  * @param emit チェーンへの送出口。
  * @param commandsSuspended コマンドが止まっているか (コンテキストメニュー表示中)。
  *        止まっている間は preventDefault せず、従来どおり xterm に通常処理させる。
+ * @param isWsl WSL タブか。貼り付けるパスの書き方が変わる。
  */
 export function handleCtrlKey(
   e: KeyboardEvent,
   runtime: TerminalRuntime,
   emit: (event: TabsIntent) => void,
   commandsSuspended: boolean,
+  isWsl: boolean,
 ): boolean {
   if (e.type !== 'keydown') return true;
   if (!e.ctrlKey) return true;
@@ -211,7 +215,7 @@ export function handleCtrlKey(
 
   const binding = CTRL_KEY_BINDINGS.find((b) => b.match(e, codeIs));
   if (binding === undefined) return true;
-  return binding.run(e, runtime);
+  return binding.run(e, runtime, isWsl);
 }
 
 export const TerminalPane = memo(function TerminalPane({
@@ -392,14 +396,15 @@ export const TerminalPane = memo(function TerminalPane({
     const runtime = runtimeRef.current;
     if (!runtime) return;
 
+    const isWsl = isWslShell(tab.shell);
     runtime.term.attachCustomKeyEventHandler((e) =>
-      handleCtrlKey(e, runtime, emitRef.current, suspendedRef.current),
+      handleCtrlKey(e, runtime, emitRef.current, suspendedRef.current, isWsl),
     );
     return () => {
       // xterm はハンドラ解除 API がないため、no-op ハンドラで上書きする
       runtime.term.attachCustomKeyEventHandler(() => true);
     };
-  }, [tabId]);
+  }, [tabId, tab.shell]);
 
   const isCrashed = tab.status === 'crashed';
 

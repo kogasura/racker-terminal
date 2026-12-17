@@ -19,7 +19,6 @@ import {
   attachImeCompositionGuard,
   reserveWebglLru,
   promoteWebglLru,
-  computeWebglDesired,
   nextPauseState,
   MAX_WEBGL_CONTEXTS,
   WRITE_HIGH_WATERMARK,
@@ -1130,22 +1129,6 @@ describe('reserveWebglLru (#3)', () => {
   it('MAX_WEBGL_CONTEXTS は 1〜15（Chromium 16 上限の安全マージン内）', () => {
     expect(MAX_WEBGL_CONTEXTS).toBeGreaterThanOrEqual(1);
     expect(MAX_WEBGL_CONTEXTS).toBeLessThan(16);
-  });
-});
-
-describe('computeWebglDesired', () => {
-  it('GPU 描画 ON かつ不透明なら WebGL を使う', () => {
-    expect(computeWebglDesired(true, 1.0)).toBe(true);
-  });
-
-  // グリフキャッシュ破損（文字が空白になる / 別の字に化ける）を踏んだときの逃げ道
-  it('GPU 描画を切っていれば不透明でも使わない', () => {
-    expect(computeWebglDesired(false, 1.0)).toBe(false);
-  });
-
-  // WebglAddon は theme.background の alpha を尊重しない
-  it('透明度 < 1.0 なら GPU 描画 ON でも使わない', () => {
-    expect(computeWebglDesired(true, 0.95)).toBe(false);
   });
 });
 

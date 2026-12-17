@@ -17,6 +17,7 @@ import {
   isTabStatusCleared,
 } from './tabStatusOsc';
 import { SAVE_SCROLLBACK_LINES } from './scrollback';
+import { attachWheelScroll } from './wheelScroll';
 import { TERMINAL_VEIL_MIN } from './theme/cssVars';
 import { toXtermTheme } from './theme/resolveTheme';
 import type { TerminalPalette, ThemeDefinition } from './theme/types';
@@ -433,8 +434,8 @@ export interface TerminalRuntime {
   /** init() 内で 1 度だけ登録する onData 購読。dispose() で解放 */
   onDataSub: IDisposable;
   /**
-   * IME 合成リスナーの一括解除用 AbortController。
-   * dispose() 内で abort() を呼ぶことで compositionstart/end リスナーをまとめて解除する。
+   * 要素に付けたリスナー（IME 合成・ホイール）の一括解除用 AbortController。
+   * dispose() 内で abort() を呼ぶことでまとめて解除する。
    */
   compositionAbort: AbortController;
 
@@ -490,7 +491,7 @@ export interface TerminalRuntime {
   /**
    * このタブの WebGL renderer を有効化する（#3 wake）。
    * - 既に WebGL 済み → LRU を most-recently-used に更新するだけ
-   * - 未生成かつ不透明設定 → LRU に空きを作って（超過分は最古タブを sleep）WebGL を生成
+   * - 未生成かつ GPU 描画 ON → LRU に空きを作って（超過分は最古タブを sleep）WebGL を生成
    * TerminalPane の isActive effect（アクティブ化時）から呼ぶ。
    */
   wakeWebgl(): void;
@@ -622,21 +623,6 @@ export const MAX_WEBGL_CONTEXTS = 8;
 
 /** WebGL context を保持しているタブ ID の LRU 配列（末尾が most-recently-used）。 */
 const webglLru: string[] = [];
-
-/**
- * この runtime が GPU (WebGL) 描画を使いたいかを決める純関数。
- *
- * 2 つの理由で false になる:
- * - **設定で GPU 描画を切っている** — WebGL renderer のグリフキャッシュ破損
- *   （文字が空白になる / 別の字に化ける）を踏んだときの逃げ道。
- * - **透明度 < 1.0** — xterm の WebglAddon は theme.background の alpha を
- *   尊重しない（canvas が opaque）ため、透明時は使えない。
- *
- * どちらの場合も DOM renderer にフォールバックする。テスト用に export する。
- */
-export function computeWebglDesired(gpuAcceleration: boolean, transparency: number): boolean {
-  return gpuAcceleration && transparency >= 1.0;
-}
 
 /**
  * exceptId を新たに WebGL 化する前に、上限を超えないよう LRU 先頭（古い方）から
@@ -813,10 +799,14 @@ export function createRuntime(
   // WebView2/Chromium の 16-context 上限を越え、context loss の嵐で固まっていた。
   // 生成はアクティブ化時の wakeWebgl に委ね、直近で使ったタブだけが context を保持する。
   //
-  // webglDesired: WebGL を使いたいか。設定で GPU 描画を切っているか、透明度 < 1.0 の
-  // ときは false になり DOM/Canvas renderer にフォールバックする（computeWebglDesired 参照）。
-  let lastGpuAcceleration = settings.gpuAcceleration !== false;
-  let webglDesired = computeWebglDesired(lastGpuAcceleration, lastTransparency);
+  // webglDesired: WebGL を使いたいか。設定で GPU 描画を切っていると false になり、
+  // DOM renderer にフォールバックする。WebGL renderer のグリフキャッシュ破損
+  // （文字が空白になる / 別の字に化ける）を踏んだときの逃げ道。
+  //
+  // 背景が透明でも WebGL を使う。透明時の theme.background は alpha=0 (computeBackground)
+  // なので、canvas には文字だけが描かれて背景はホスト要素の色がそのまま見える。
+  // DOM renderer は全画面 TUI のスクロールで 1 フレーム 50ms を超えることがある。
+  let webglDesired = settings.gpuAcceleration !== false;
   let webglHandle: WebglRendererHandle | null = null;
 
   // §3.2 dispose 順序のため、WebGL の sleep/wake はローカルクロージャに集約する。
@@ -844,29 +834,19 @@ export function createRuntime(
   /**
    * 描画に関わる設定（背景透明度・GPU 描画）の変更を反映する。
    *
-   * この 2 つは**どちらも WebGL を使えるかを左右する**ため、片方だけ見て判断すると
-   * 取りこぼす（例: 透明度は据え置きで GPU 描画だけ切られたケース）。まとめて扱う。
-   *
    * F-M3: 変化が無ければ何もしない（theme 再構築は描画コストがかかる）。
    */
   function applyRendererSettings(s: Settings): void {
     const targetAlpha = s.transparency ?? 1.0;
-    const targetGpu = s.gpuAcceleration !== false;
-    const alphaChanged = lastTransparency !== targetAlpha;
-    const gpuChanged = lastGpuAcceleration !== targetGpu;
-    if (!alphaChanged && !gpuChanged) return;
-
     // 背景はいま当てているテーマの色で作り直す
-    if (alphaChanged) {
+    if (lastTransparency !== targetAlpha) {
       lastTransparency = targetAlpha;
       paintTheme(buildTerminalThemePaint(currentTheme, targetAlpha));
     }
 
-    // v0.5 改善: 透明度 < 1.0 のとき WebGL は alpha 尊重しないため Canvas にフォールバック。
     // #3: 無効化で sleep（context を loseContext で解放）する。
     // 有効化時の再生成は次回アクティブ化（wakeWebgl）に委ねる。
-    lastGpuAcceleration = targetGpu;
-    webglDesired = computeWebglDesired(targetGpu, targetAlpha);
+    webglDesired = s.gpuAcceleration !== false;
     if (!webglDesired) sleepWebglLocal();
   }
 
@@ -904,6 +884,8 @@ export function createRuntime(
       dispose: () => {},
     };
   }
+
+  attachWheelScroll(divEl, term, compositionAbort.signal);
 
   // onData を spawn より先に登録して DSR-CPR 等を pendingInputs に貯める
   const onDataSub = term.onData((data) => {
@@ -1264,7 +1246,7 @@ export function createRuntime(
       imeGuard.dispose();
       // WebGL addon を fitAddon より前に dispose する (Phase 3 Unit P-C1)
       // term.dispose() より先に WebGL context を解放することで WebView2 crash を防ぐ。
-      // v0.5 改善: 透明度 < 1.0 のとき null になっている可能性
+      // GPU 描画 OFF や sleep 中は null
       // #3: LRU からも除去する（webglHandle.dispose は forceLoseWebglContext 込みで context 解放）
       dropFromWebglLru(tabId);
       webglHandle?.dispose();
@@ -1476,7 +1458,7 @@ export function planAtlasRecycle(
  * （reserveWebglLru はアクティブタブを victim にしない）。上記の同期差し替えが根拠で、
  * GPU 描画設定を切り替えたときの全タブ sleep は既に同じ密度で出荷している。
  *
- * WebGL を使っているタブが 1 つも無ければ（全タブ sleep / 透明 / GPU 描画 OFF）no-op。
+ * WebGL を使っているタブが 1 つも無ければ（全タブ sleep / GPU 描画 OFF）no-op。
  *
  * @param activeTabId 表示中のタブ。作り直した後にここだけ即座に起こし直す。
  * @param lru 対象の LRU。既定はモジュール内の webglLru で、引数はテスト用の継ぎ目。

@@ -402,7 +402,8 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px;
+  /* グループが多くても押し間違えないよう、行の高さを約 34px にする（これまでは約 26px） */
+  padding: 8px 8px;
   background: var(--group-header-bg);
   color: var(--sidebar-fg);
   cursor: pointer;

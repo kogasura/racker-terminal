@@ -14,7 +14,10 @@ function key(init: Partial<KeyboardEvent> & { code?: string; key?: string }): Ke
 }
 
 describe('tabCommandForKey', () => {
-  it('Shift+W → アクティブタブを閉じる', () => {
+  it('W → アクティブタブを閉じる (Shift の有無を問わない)', () => {
+    expect(tabCommandForKey(key({ code: 'KeyW' }))).toEqual({
+      type: 'tabs/close-active-requested',
+    });
     expect(tabCommandForKey(key({ shiftKey: true, code: 'KeyW' }))).toEqual({
       type: 'tabs/close-active-requested',
     });

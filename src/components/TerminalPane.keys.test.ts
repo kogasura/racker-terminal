@@ -107,6 +107,12 @@ describe('handleCtrlKey', () => {
   });
 
   describe('タブ操作はイベントとして上へ流す', () => {
+    it('Ctrl+W', () => {
+      const r = dispatch(key({ code: 'KeyW' }));
+      expect(r.handled).toBe(false);
+      expect(r.emitted).toEqual([{ type: 'tabs/close-active-requested' }]);
+    });
+
     it('Ctrl+Shift+W', () => {
       const r = dispatch(key({ shiftKey: true, code: 'KeyW' }));
       expect(r.handled).toBe(false);

@@ -32,10 +32,12 @@ const KEY_COMMANDS: readonly {
   readonly command: (e: KeyboardEvent) => TabsIntent | null;
 }[] = [
   {
-    // Ctrl+Shift+W: アクティブタブを閉じる
+    // Ctrl+W / Ctrl+Shift+W: アクティブタブを閉じる
+    // Ctrl+W はブラウザやエディタと同じ操作に揃えるためアプリが奪う。そのぶん
+    // シェルや Claude Code の「前の単語を削除」(Ctrl+W) はターミナルへ届かない。
     // e.code ('KeyW') を使うことで CapsLock / AZERTY 等の非 ASCII レイアウトでも
     // 物理 W キーの位置を正確に判定できる (e.key は 'w'/'W'/'z' 等レイアウト依存)
-    match: (e, codeIs) => e.shiftKey && codeIs('KeyW', 'w'),
+    match: (_e, codeIs) => codeIs('KeyW', 'w'),
     command: () => ({ type: 'tabs/close-active-requested' }),
   },
   {

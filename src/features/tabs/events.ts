@@ -19,7 +19,7 @@ export type NavigateDirection = 'next' | 'prev';
  * キーイベントはターミナルまで届いてしまうため、ここで止める必要がある。
  */
 export type TabsIntent =
-  /** アクティブなタブを閉じる (Ctrl+Shift+W) */
+  /** アクティブなタブを閉じる (Ctrl+W / Ctrl+Shift+W) */
   | { readonly type: 'tabs/close-active-requested' }
   /** 次 / 前のタブへ移動する (Ctrl+Tab / Ctrl+Shift+Tab) */
   | { readonly type: 'tabs/navigate-requested'; readonly direction: NavigateDirection }
